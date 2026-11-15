@@ -1,3 +1,13 @@
+export function sanitizeSlug(value: string): string {
+  return String(value || '')
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9-]/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-+/, '')
+    .replace(/-+$/, '');
+}
+
 export function translateFirebaseError(error: any): string {
   if (!error) return 'حدث خطأ غير متوقع.';
   const msg = error.code || error.message || String(error);

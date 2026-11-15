@@ -1,21 +1,19 @@
 import React from 'react';
 import type { Metadata } from 'next';
-import { db, collection, getDocs } from '@/lib/firebase';
 import { fetchDocBySlugOrId, PublicProject, robustDecode, getPublicImageUrl } from '@/lib/public-fetch';
+import { fetchPublishedDocs } from '@/lib/content';
+import { serializeJsonLd } from '@/lib/json-ld';
+import { SITE_URL, absoluteUrl } from '@/lib/site';
 import ProjectDetailClient from './ProjectDetailClient';
 
-const SITE_URL = 'https://mostafayasser.online';
 
 export async function generateStaticParams() {
   try {
-    const snap = await getDocs(collection(db, 'projects'));
+    const docs = await fetchPublishedDocs('projects');
     const paramsList: { id: string }[] = [];
-    snap.forEach((d) => {
-      const data = d.data();
-      if (data.slug) {
-        paramsList.push({ id: data.slug });
-      }
-      paramsList.push({ id: d.id });
+    docs.forEach((data) => {
+      if (data.slug) paramsList.push({ id: String(data.slug) });
+      paramsList.push({ id: data.id });
     });
     return paramsList;
   } catch (err) {
@@ -43,7 +41,7 @@ export async function generateMetadata({
     project.shortDescription ||
     `استكشف تفاصيل وتقنيات مشروع ${project.title} المنفذ بواسطة المطور مصطفى ياسر (جذع). حلول برمجية وتصميم واجهات حديثة.`;
   const image = getPublicImageUrl(project.mainImage, 'projects', project.id);
-  const canonicalUrl = `${SITE_URL}/project/${encodeURIComponent(project.slug || project.id)}`;
+  const canonicalUrl = absoluteUrl(`/project/${encodeURIComponent(project.slug || project.id)}`);
 
   return {
     title,
@@ -85,8 +83,8 @@ export default async function ProjectDetailPage({
 }) {
   const project = await fetchDocBySlugOrId<PublicProject>('projects', params.id);
   const projectUrl = project
-    ? `${SITE_URL}/project/${encodeURIComponent(project.slug || project.id)}`
-    : SITE_URL;
+    ? absoluteUrl(`/project/${encodeURIComponent(project.slug || project.id)}`)
+    : absoluteUrl('/');
 
   const projectJsonLd = project
     ? {
@@ -103,7 +101,7 @@ export default async function ProjectDetailPage({
             author: {
               '@type': 'Person',
               name: 'مصطفى ياسر',
-              url: SITE_URL,
+              url: absoluteUrl('/'),
             },
           },
           {
@@ -113,13 +111,13 @@ export default async function ProjectDetailPage({
                 '@type': 'ListItem',
                 position: 1,
                 name: 'الرئيسية',
-                item: SITE_URL,
+                item: absoluteUrl('/'),
               },
               {
                 '@type': 'ListItem',
                 position: 2,
                 name: 'المشاريع',
-                item: `${SITE_URL}/projects`,
+                item: absoluteUrl('/projects'),
               },
               {
                 '@type': 'ListItem',
@@ -138,7 +136,7 @@ export default async function ProjectDetailPage({
       {projectJsonLd && (
         <script
           type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(projectJsonLd) }}
+          dangerouslySetInnerHTML={{ __html: serializeJsonLd(projectJsonLd) }}
         />
       )}
       <ProjectDetailClient initialProject={project} paramId={params.id} />

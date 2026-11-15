@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { absoluteUrl } from '@/lib/site';
 
 export const metadata: Metadata = {
   title: 'الدعم والمساهمة 🌱 | مشروع جذع - مصطفى ياسر',
@@ -17,7 +18,7 @@ export const metadata: Metadata = {
     title: 'الدعم والمساهمة 🌱 | مشروع جذع - مصطفى ياسر',
     description:
       'دعمكم يروي جذورنا لنستمر في إثمار المحتوى البرمجي المميز.',
-    url: 'https://mostafayasser.online/donation',
+    url: absoluteUrl('/donation'),
   },
 };
 

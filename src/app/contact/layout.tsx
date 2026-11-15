@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { absoluteUrl } from '@/lib/site';
 
 export const metadata: Metadata = {
   title: 'تواصل معي وبدء مشروعك القادم | مصطفى ياسر - جذع',
@@ -20,7 +21,7 @@ export const metadata: Metadata = {
     title: 'تواصل معي وبدء مشروعك القادم | مصطفى ياسر - جذع',
     description:
       'لنصنع حكاية جديدة ونبدأ مشروعك القادم معاً.',
-    url: 'https://mostafayasser.online/contact',
+    url: absoluteUrl('/contact'),
   },
 };
 

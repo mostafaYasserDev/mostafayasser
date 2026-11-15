@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { absoluteUrl } from '@/lib/site';
 
 export const metadata: Metadata = {
   title: 'الخدمات البرمجية والتدريبية | مصطفى ياسر - جذع',
@@ -20,7 +21,7 @@ export const metadata: Metadata = {
     title: 'الخدمات البرمجية والتدريبية | مصطفى ياسر - جذع',
     description:
       'حلول برمجية متكاملة وتدريب احترافي في علوم الحاسوب والبرمجة.',
-    url: 'https://mostafayasser.online/services',
+    url: absoluteUrl('/services'),
   },
 };
 

@@ -5,6 +5,7 @@ import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { PublicProject, fetchDocBySlugOrId, robustDecode } from '@/lib/public-fetch';
+import { fetchPublishedDocs } from '@/lib/content';
 import HtmlContentRenderer from '@/components/HtmlContentRenderer';
 
 interface Props {
@@ -67,12 +68,10 @@ export default function ProjectDetailClient({ initialProject, paramId }: Props) 
   useEffect(() => {
     async function loadRelated() {
       try {
-        const { collection, getDocs, limit, query } = await import('@/lib/firebase');
-        const snap = await getDocs(query(collection((await import('@/lib/firebase')).db, 'projects'), limit(20)));
+        const docs = await fetchPublishedDocs<PublicProject>('projects');
         const items: PublicProject[] = [];
-        snap.forEach((d) => {
-          const data = d.data();
-          const docId = d.id;
+        docs.forEach((data) => {
+          const docId = data.id;
           const docSlug = data.slug || '';
           if (docId !== project?.id && docSlug !== project?.slug && docSlug !== project?.id && docId !== project?.slug) {
             items.push({

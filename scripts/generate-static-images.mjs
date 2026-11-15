@@ -55,6 +55,11 @@ async function processCollection(collectionName) {
     for (const doc of data.documents) {
       const docId = doc.name.split('/').pop();
       const fields = doc.fields || {};
+
+      // Never publish images that belong to drafts or archived documents.
+      const status = fields.status?.stringValue;
+      if (status && status !== 'published') continue;
+
       const slug = fields.slug?.stringValue;
       const image =
         fields.coverImage?.stringValue ||

@@ -10,5 +10,9 @@
     "directory": "./out",
     "not_found_handling": "404-page",
     "html_handling": "auto-trailing-slash"
+  },
+  "vars": {
+    "FIREBASE_PROJECT_ID": "jidhe-trunk",
+    "SITE_URL": "https://mostafayasser.online"
   }
 }

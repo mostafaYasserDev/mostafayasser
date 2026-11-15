@@ -1,21 +1,18 @@
 import React from 'react';
 import type { Metadata } from 'next';
-import { db, collection, getDocs } from '@/lib/firebase';
 import { fetchDocBySlugOrId, PublicArticle, robustDecode, getPublicImageUrl } from '@/lib/public-fetch';
+import { fetchPublishedDocs } from '@/lib/content';
+import { serializeJsonLd } from '@/lib/json-ld';
+import { SITE_URL, absoluteUrl, SITE_GITHUB } from '@/lib/site';
 import ArticleDetailClient from './ArticleDetailClient';
-
-const SITE_URL = 'https://mostafayasser.online';
 
 export async function generateStaticParams() {
   try {
-    const snap = await getDocs(collection(db, 'articles'));
+    const docs = await fetchPublishedDocs('articles');
     const paramsList: { id: string }[] = [];
-    snap.forEach((d) => {
-      const data = d.data();
-      if (data.slug) {
-        paramsList.push({ id: data.slug });
-      }
-      paramsList.push({ id: d.id });
+    docs.forEach((data) => {
+      if (data.slug) paramsList.push({ id: String(data.slug) });
+      paramsList.push({ id: data.id });
     });
     return paramsList;
   } catch (err) {
@@ -43,7 +40,7 @@ export async function generateMetadata({
     article.shortDescription ||
     `اقرأ مقال "${article.title}" بقلم مصطفى ياسر على موقع جذع. مقالات وحكايات في تطوير الويب والبرمجة.`;
   const image = getPublicImageUrl(article.coverImage, 'articles', article.id);
-  const canonicalUrl = `${SITE_URL}/article/${encodeURIComponent(article.slug || article.id)}`;
+  const canonicalUrl = absoluteUrl(`/article/${encodeURIComponent(article.slug || article.id)}`);
 
   return {
     title,
@@ -87,8 +84,8 @@ export default async function ArticleDetailPage({
 }) {
   const article = await fetchDocBySlugOrId<PublicArticle>('articles', params.id);
   const articleUrl = article
-    ? `${SITE_URL}/article/${encodeURIComponent(article.slug || article.id)}`
-    : SITE_URL;
+    ? absoluteUrl(`/article/${encodeURIComponent(article.slug || article.id)}`)
+    : absoluteUrl('/');
 
   const articleJsonLd = article
     ? {
@@ -110,8 +107,8 @@ export default async function ArticleDetailPage({
             author: {
               '@type': 'Person',
               name: article.author || 'مصطفى ياسر',
-              url: SITE_URL,
-              sameAs: 'https://github.com/mostafaYasserDev',
+              url: absoluteUrl('/'),
+              sameAs: SITE_GITHUB,
             },
             publisher: {
               '@type': 'Organization',
@@ -129,13 +126,13 @@ export default async function ArticleDetailPage({
                 '@type': 'ListItem',
                 position: 1,
                 name: 'الرئيسية',
-                item: SITE_URL,
+                item: absoluteUrl('/'),
               },
               {
                 '@type': 'ListItem',
                 position: 2,
                 name: 'المقالات',
-                item: `${SITE_URL}/articles`,
+                item: absoluteUrl('/articles'),
               },
               {
                 '@type': 'ListItem',
@@ -154,7 +151,7 @@ export default async function ArticleDetailPage({
       {articleJsonLd && (
         <script
           type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(articleJsonLd) }}
+          dangerouslySetInnerHTML={{ __html: serializeJsonLd(articleJsonLd) }}
         />
       )}
       <ArticleDetailClient initialArticle={article} paramId={params.id} />

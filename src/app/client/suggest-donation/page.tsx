@@ -3,14 +3,17 @@
 
 import React, { useState } from 'react';
 import Link from 'next/link';
-import { db, collection, addDoc } from '@/lib/firebase';
+import TurnstileWidget, { TURNSTILE_SITE_KEY } from '@/components/TurnstileWidget';
 
 export default function SuggestDonationPage() {
   const [name, setName] = useState('');
   const [message, setMessage] = useState('');
+  const [hp, setHp] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSubmitted, setIsSubmitted] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [turnstileToken, setTurnstileToken] = useState('');
+  const [turnstileReset, setTurnstileReset] = useState(0);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -27,20 +30,38 @@ export default function SuggestDonationPage() {
       return;
     }
 
+    if (TURNSTILE_SITE_KEY && !turnstileToken) {
+      setErrorMsg('يرجى إكمال التحقق الأمني أولاً.');
+      return;
+    }
+
     setIsSubmitting(true);
 
     try {
-      await addDoc(collection(db, 'donation_suggestions'), {
-        name: name.trim() || 'فاعل خير',
-        message: trimmedMsg,
-        date: new Date().toISOString(),
-        createdAt: Date.now(),
-        read: false,
+      const res = await fetch('/api/forms/donation-suggestions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: name.trim() || 'فاعل خير',
+          message: trimmedMsg,
+          website: hp,
+          turnstileToken,
+        }),
       });
+
+      const result = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setTurnstileToken('');
+        setTurnstileReset((value) => value + 1);
+        setErrorMsg(result.error || 'حدث خطأ أثناء إرسال الاقتراح. يرجى المحاولة لاحقاً.');
+        return;
+      }
 
       setIsSubmitted(true);
     } catch (err) {
       console.error('Error sending suggestion:', err);
+      setTurnstileToken('');
+      setTurnstileReset((value) => value + 1);
       setErrorMsg('حدث خطأ أثناء إرسال الاقتراح. يرجى المحاولة لاحقاً.');
     } finally {
       setIsSubmitting(false);
@@ -88,6 +109,17 @@ export default function SuggestDonationPage() {
             </p>
 
             <form onSubmit={handleSubmit}>
+              <div style={{ display: 'none', opacity: 0, position: 'absolute', left: '-9999px' }} aria-hidden="true">
+                <input
+                  type="text"
+                  name="company_website_url"
+                  value={hp}
+                  onChange={(e) => setHp(e.target.value)}
+                  tabIndex={-1}
+                  autoComplete="off"
+                />
+              </div>
+
               <div className="form-group" style={{ marginBottom: '18px' }}>
                 <label htmlFor="sugg-name" style={{ display: 'block', marginBottom: '8px', fontWeight: 'bold' }}>
                   الاسم (اختياري)
@@ -133,6 +165,12 @@ export default function SuggestDonationPage() {
                   }}
                 />
               </div>
+
+              <TurnstileWidget
+                onVerify={setTurnstileToken}
+                resetKey={turnstileReset}
+                className="form-group"
+              />
 
               <button
                 type="submit"

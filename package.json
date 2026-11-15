@@ -7,7 +7,13 @@
     "prebuild": "node scripts/generate-static-images.mjs",
     "build": "node scripts/generate-static-images.mjs && next build",
     "start": "next start -p 3000",
-    "lint": "next lint"
+    "lint": "next lint",
+    "claims:grant": "node scripts/set-admin-claim.mjs grant",
+    "claims:remove": "node scripts/set-admin-claim.mjs remove",
+    "test:rules": "firebase emulators:exec --only firestore \"node --test tests/rules/*.test.mjs\"",
+    "test:worker": "node --test tests/worker/*.test.mjs",
+    "test": "npm run test:worker && npm run test:rules",
+    "health": "node scripts/health-check.mjs"
   },
   "dependencies": {
     "@fortawesome/fontawesome-free": "^6.5.1",
@@ -15,16 +21,19 @@
     "firebase": "^12.18.0",
     "isomorphic-dompurify": "^4.7.0",
     "next": "^14.2.5",
-    "quill": "^2.0.3",
+    "quill": "2.0.2",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
   },
   "devDependencies": {
+    "@firebase/rules-unit-testing": "^5.0.2",
     "@types/node": "^20.14.9",
     "@types/react": "^18.3.3",
     "@types/react-dom": "^18.3.0",
     "eslint": "^8.57.1",
     "eslint-config-next": "^14.2.5",
+    "firebase-admin": "^13.10.0",
+    "firebase-tools": "^15.36.0",
     "typescript": "^5.5.2"
   }
 }

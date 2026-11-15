@@ -2,6 +2,8 @@ import React from 'react';
 import type { Metadata, Viewport } from 'next';
 import './globals.css';
 import PortfolioLayout from '@/components/PortfolioLayout';
+import { serializeJsonLd } from '@/lib/json-ld';
+import { SITE_URL, SITE_AUTHOR, SITE_AUTHOR_EN, SITE_NAME } from '@/lib/site';
 
 export const viewport: Viewport = {
   themeColor: '#8C5A35',
@@ -9,8 +11,6 @@ export const viewport: Viewport = {
   initialScale: 1,
   viewportFit: 'cover',
 };
-
-const SITE_URL = 'https://mostafayasser.online';
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
@@ -293,7 +293,7 @@ export default function RootLayout({
         />
         <script
           type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLdData) }}
+          dangerouslySetInnerHTML={{ __html: serializeJsonLd(jsonLdData) }}
         />
       </head>
       <body suppressHydrationWarning>

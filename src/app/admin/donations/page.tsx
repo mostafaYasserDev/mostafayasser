@@ -13,8 +13,10 @@ import {
   deleteDoc,
   doc,
   onSnapshot,
+  serverTimestamp,
   User,
 } from '@/lib/firebase';
+import { toDate } from '@/lib/content';
 import { translateFirebaseError } from '@/lib/admin-utils';
 import AdminSidebar from '@/components/admin/AdminSidebar';
 
@@ -25,7 +27,8 @@ export interface AdminDonation {
   url: string;
   description?: string;
   active?: boolean;
-  createdAt?: number;
+  createdAt?: unknown;
+  updatedAt?: unknown;
 }
 
 const MAX_ENCODED_ICON_SIZE = 180 * 1024;
@@ -117,7 +120,7 @@ export default function AdminDonationsPage() {
         });
 
         // Sort by createdAt or title
-        items.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+        items.sort((a, b) => toDate(b.createdAt) - toDate(a.createdAt));
 
         setDonations(items);
         setLoadingDonations(false);
@@ -151,6 +154,7 @@ export default function AdminDonationsPage() {
     try {
       await updateDoc(doc(db, 'donations', id), {
         active: !currentActive,
+        updatedAt: serverTimestamp(),
       });
     } catch (err: any) {
       alert(translateFirebaseError(err));
@@ -223,11 +227,11 @@ export default function AdminDonationsPage() {
         url: url.trim(),
         description: description.trim(),
         active: active,
-        updatedAt: Date.now(),
+        updatedAt: serverTimestamp(),
       };
 
       if (!editId) {
-        payload.createdAt = Date.now();
+        payload.createdAt = serverTimestamp();
         await addDoc(collection(db, 'donations'), payload);
         setStatusMsg({ text: 'تمت إضافة طريقة الدعم بنجاح!', type: 'success' });
       } else {

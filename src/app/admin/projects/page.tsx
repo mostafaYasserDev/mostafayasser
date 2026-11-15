@@ -16,9 +16,11 @@ import {
   query,
   where,
   getDocs,
+  serverTimestamp,
   User,
 } from '@/lib/firebase';
-import { translateFirebaseError, compressImageWebp, generateMicroThumbnail } from '@/lib/admin-utils';
+import { toDate } from '@/lib/content';
+import { translateFirebaseError, compressImageWebp, generateMicroThumbnail, sanitizeSlug } from '@/lib/admin-utils';
 import AdminSidebar from '@/components/admin/AdminSidebar';
 
 export interface AdminProject {
@@ -33,7 +35,9 @@ export interface AdminProject {
   featured?: boolean;
   mainImage?: string;
   thumbnail?: string;
-  createdAt?: number;
+  status?: 'draft' | 'published' | 'archived';
+  createdAt?: unknown;
+  updatedAt?: unknown;
 }
 
 export default function AdminProjectsPage() {
@@ -52,6 +56,7 @@ export default function AdminProjectsPage() {
   const [featured, setFeatured] = useState(false);
   const [mainImage, setMainImage] = useState('');
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [status, setStatus] = useState<'draft' | 'published'>('draft');
 
   const [projects, setProjects] = useState<AdminProject[]>([]);
   const [loadingProjects, setLoadingProjects] = useState(true);
@@ -205,7 +210,7 @@ export default function AdminProjectsPage() {
         });
 
         // Sort by createdAt desc
-        items.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+        items.sort((a, b) => toDate(b.createdAt) - toDate(a.createdAt));
 
         setProjects(items);
         setLoadingProjects(false);
@@ -300,6 +305,8 @@ export default function AdminProjectsPage() {
     setFeatured(proj.featured || false);
     setMainImage(proj.mainImage || '');
     setSelectedFile(null);
+    // Legacy documents predate the status field and are already live.
+    setStatus(proj.status === 'draft' || proj.status === 'archived' ? 'draft' : 'published');
 
     if (quillInstance.current) {
       quillInstance.current.root.innerHTML = proj.fullDescription || '';
@@ -320,6 +327,7 @@ export default function AdminProjectsPage() {
     setFeatured(false);
     setMainImage('');
     setSelectedFile(null);
+    setStatus('draft');
     if (quillInstance.current) {
       quillInstance.current.root.innerHTML = '';
     }
@@ -369,7 +377,12 @@ export default function AdminProjectsPage() {
         setProgressMsg('');
       }
 
-      let targetSlug = slug.trim().replace(/-+$/, '');
+      let targetSlug = sanitizeSlug(slug);
+      if (!targetSlug) {
+        setStatusMsg({ text: 'الرابط (slug) يجب أن يحتوي أحرفاً إنجليزية أو أرقاماً.', type: 'error' });
+        setIsSubmitting(false);
+        return;
+      }
 
       // Check slug uniqueness
       const slugQuery = query(collection(db, 'projects'), where('slug', '==', targetSlug));
@@ -393,17 +406,24 @@ export default function AdminProjectsPage() {
         githubLink: githubLink.trim() || null,
         featured: featured,
         mainImage: finalImage || null,
-        thumbnail: finalThumbnail || undefined,
-        updatedAt: Date.now(),
+        thumbnail: finalThumbnail || null,
+        status,
+        updatedAt: serverTimestamp(),
       };
 
       if (!projectId) {
-        projectPayload.createdAt = Date.now();
+        projectPayload.createdAt = serverTimestamp();
         await addDoc(collection(db, 'projects'), projectPayload);
-        setStatusMsg({ text: 'تمت إضافة المشروع بنجاح!', type: 'success' });
+        setStatusMsg({
+          text: status === 'published' ? 'تم نشر المشروع بنجاح!' : 'تم حفظ المسودة بنجاح!',
+          type: 'success',
+        });
       } else {
         await updateDoc(doc(db, 'projects', projectId), projectPayload);
-        setStatusMsg({ text: 'تم تحديث المشروع بنجاح!', type: 'success' });
+        setStatusMsg({
+          text: status === 'published' ? 'تم تحديث المشروع ونشره!' : 'تم حفظ المسودة!',
+          type: 'success',
+        });
       }
 
       handleCancelEdit();
@@ -648,6 +668,19 @@ export default function AdminProjectsPage() {
                 />
                 <span>مشروع مميز (يظهر في الرئيسية)</span>
               </label>
+            </div>
+
+            <div className="form-group">
+              <label htmlFor="proj-status">حالة النشر</label>
+              <select
+                id="proj-status"
+                className="form-control"
+                value={status}
+                onChange={(e) => setStatus(e.target.value as 'draft' | 'published')}
+              >
+                <option value="draft">مسودة (غير ظاهر للزوار)</option>
+                <option value="published">منشور (ظاهر للزوار ومحركات البحث)</option>
+              </select>
             </div>
 
             <div className="form-actions" style={{ display: 'flex', gap: '10px', marginTop: '20px' }}>
@@ -919,7 +952,9 @@ export default function AdminProjectsPage() {
                     borderRadius: '8px',
                     background: '#fff',
                   }}
-                  sandbox="allow-scripts allow-downloads allow-popups allow-popups-to-escape-sandbox"
+                  sandbox="allow-popups allow-downloads"
+                  referrerPolicy="no-referrer"
+                  loading="lazy"
                 />
               </div>
             </div>

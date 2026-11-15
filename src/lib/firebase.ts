@@ -25,16 +25,9 @@ import {
   deleteDoc,
   setDoc,
   onSnapshot,
+  serverTimestamp,
   Firestore,
 } from 'firebase/firestore';
-import {
-  getStorage,
-  ref,
-  uploadBytes,
-  getDownloadURL,
-  deleteObject,
-  FirebaseStorage,
-} from 'firebase/storage';
 
 const firebaseConfig = {
   apiKey: "AIzaSyAqK2VazT29vjowHKS1fOVhZhPD0vDC-uc",
@@ -50,7 +43,6 @@ const firebaseConfig = {
 const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 
 const auth = getAuth(app);
-const storage: FirebaseStorage = getStorage(app);
 
 let db: Firestore;
 if (typeof window !== 'undefined') {
@@ -71,11 +63,6 @@ export {
   app,
   auth,
   db,
-  storage,
-  ref,
-  uploadBytes,
-  getDownloadURL,
-  deleteObject,
   collection,
   getDocs,
   getDoc,
@@ -89,6 +76,7 @@ export {
   deleteDoc,
   setDoc,
   onSnapshot,
+  serverTimestamp,
   signInWithEmailAndPassword,
   signOut,
   onAuthStateChanged,

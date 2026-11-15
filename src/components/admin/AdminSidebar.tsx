@@ -37,6 +37,7 @@ export default function AdminSidebar() {
     { href: '/admin/messages', label: 'صندوق الوارد', icon: 'fas fa-envelope' },
     { href: '/admin/donations', label: 'طرق الدعم', icon: 'fas fa-hand-holding-heart' },
     { href: '/admin/settings', label: 'الإعدادات', icon: 'fas fa-sliders-h' },
+    { href: '/admin/maintenance', label: 'صيانة المحتوى', icon: 'fas fa-tools' },
   ];
 
   return (

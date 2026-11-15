@@ -12,8 +12,10 @@ import {
   deleteDoc,
   doc,
   onSnapshot,
+  serverTimestamp,
   User,
 } from '@/lib/firebase';
+import { toDate } from '@/lib/content';
 import { translateFirebaseError } from '@/lib/admin-utils';
 import AdminSidebar from '@/components/admin/AdminSidebar';
 
@@ -23,7 +25,8 @@ export interface AdminReview {
   serviceName?: string;
   reviewText: string;
   visible?: boolean;
-  createdAt?: number;
+  createdAt?: unknown;
+  updatedAt?: unknown;
 }
 
 export default function AdminReviewsPage() {
@@ -74,7 +77,7 @@ export default function AdminReviewsPage() {
         });
 
         // Sort by createdAt desc
-        items.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+        items.sort((a, b) => toDate(b.createdAt) - toDate(a.createdAt));
 
         setReviews(items);
         setLoadingReviews(false);
@@ -104,6 +107,7 @@ export default function AdminReviewsPage() {
     try {
       await updateDoc(doc(db, 'reviews', id), {
         visible: !currentVisible,
+        updatedAt: serverTimestamp(),
       });
     } catch (err: any) {
       alert(translateFirebaseError(err));

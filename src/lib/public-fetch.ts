@@ -1,4 +1,6 @@
 import { db, doc, getDoc, collection, query, where, getDocs } from '@/lib/firebase';
+import { fetchPublishedDocs } from '@/lib/content';
+import { SITE_URL } from '@/lib/site';
 
 export interface PublicArticle {
   id: string;
@@ -21,6 +23,7 @@ export interface PublicProject {
   demoLink?: string;
   githubLink?: string;
   mainImage?: string;
+  coverImage?: string;
   featured?: boolean;
 }
 
@@ -30,10 +33,11 @@ export interface PublicService {
   slug?: string;
   description: string;
   mainImage?: string;
+  coverImage?: string;
   featured?: boolean;
 }
 
-const SITE_URL = 'https://mostafayasser.online';
+
 
 /**
  * Returns a valid, absolute public HTTP/HTTPS URL for Open Graph and social media previews.
@@ -79,8 +83,9 @@ export function robustDecode(raw: string): string {
 }
 
 /**
- * Robustly fetch a single document from Firestore by slug or document ID.
- * Works seamlessly across both Server and Client environments with Arabic URI support.
+ * Robustly fetch a single published document from Firestore by slug or
+ * document ID. Drafts and archived documents are never returned to the
+ * public site. Works in both server (build) and browser environments.
  */
 export async function fetchDocBySlugOrId<T = any>(
   collectionName: 'articles' | 'projects' | 'services',
@@ -90,70 +95,56 @@ export async function fetchDocBySlugOrId<T = any>(
 
   const decoded = robustDecode(rawId);
   const rawClean = String(rawId).trim();
+  const candidates = Array.from(new Set([decoded, rawClean].filter(Boolean)));
+
+  const accept = (id: string, data: any) => {
+    if (data?.status && data.status !== 'published') return null;
+    return normalizeDocData<T>(collectionName, id, data);
+  };
 
   try {
-    // 1. Query by slug (decoded)
-    if (decoded) {
-      const q1 = query(collection(db, collectionName), where('slug', '==', decoded));
-      const snap1 = await getDocs(q1);
-      if (!snap1.empty) {
-        const d = snap1.docs[0];
-        return normalizeDocData<T>(collectionName, d.id, d.data());
+    // 1. Slug queries. The status filter is required once rules enforce
+    //    published-only reads; the unfiltered pass keeps legacy documents
+    //    readable during the status backfill.
+    for (const slug of candidates) {
+      for (const withStatus of [true, false]) {
+        try {
+          const constraints: any[] = [where('slug', '==', slug)];
+          if (withStatus) constraints.push(where('status', '==', 'published'));
+          const snap = await getDocs(query(collection(db, collectionName), ...constraints));
+          if (!snap.empty) {
+            const item = snap.docs[0];
+            const normalized = accept(item.id, item.data());
+            if (normalized) return normalized;
+          }
+        } catch {
+          // Continue to the next lookup strategy.
+        }
       }
     }
 
-    // 2. Query by slug (raw string if different)
-    if (rawClean && rawClean !== decoded) {
-      const q2 = query(collection(db, collectionName), where('slug', '==', rawClean));
-      const snap2 = await getDocs(q2);
-      if (!snap2.empty) {
-        const d = snap2.docs[0];
-        return normalizeDocData<T>(collectionName, d.id, d.data());
-      }
-    }
-
-    // 3. Query directly by Firestore Document ID (decoded)
-    if (decoded) {
+    // 2. Direct document ID lookup.
+    for (const id of candidates) {
       try {
-        const docSnap1 = await getDoc(doc(db, collectionName, decoded));
-        if (docSnap1.exists()) {
-          return normalizeDocData<T>(collectionName, docSnap1.id, docSnap1.data());
+        const snap = await getDoc(doc(db, collectionName, id));
+        if (snap.exists()) {
+          const normalized = accept(snap.id, snap.data());
+          if (normalized) return normalized;
         }
       } catch {
-        // Document path may contain characters invalid for doc ID; continue to fallback
+        // Permission denied for a draft, or invalid document path.
       }
     }
 
-    // 4. Query directly by Firestore Document ID (raw)
-    if (rawClean && rawClean !== decoded) {
-      try {
-        const docSnap2 = await getDoc(doc(db, collectionName, rawClean));
-        if (docSnap2.exists()) {
-          return normalizeDocData<T>(collectionName, docSnap2.id, docSnap2.data());
-        }
-      } catch {
-        // Ignore
-      }
-    }
-
-    // 5. Fallback Collection Scan (Guarantees matching regardless of encoding or special chars)
-    const allSnap = await getDocs(collection(db, collectionName));
-    for (const d of allSnap.docs) {
-      const data = d.data();
-      const docSlug = data.slug ? String(data.slug).trim() : '';
-      const docSlugDecoded = robustDecode(docSlug);
-
-      if (
-        d.id === decoded ||
-        d.id === rawClean ||
-        (docSlug && (docSlug === decoded || docSlug === rawClean)) ||
-        (docSlugDecoded && (docSlugDecoded === decoded || docSlugDecoded === rawClean))
-      ) {
-        return normalizeDocData<T>(collectionName, d.id, data);
-      }
-    }
-
-    return null;
+    // 3. Published collection scan (handles unusual encodings).
+    const published = await fetchPublishedDocs(collectionName);
+    const match = published.find(
+      (item) =>
+        candidates.includes(item.id) ||
+        candidates.includes(String(item.slug || '')) ||
+        candidates.includes(robustDecode(String(item.slug || '')))
+    );
+    return match ? accept(match.id, match) : null;
   } catch (err) {
     console.error(`[fetchDocBySlugOrId] Error fetching ${collectionName} with id "${rawId}":`, err);
     return null;

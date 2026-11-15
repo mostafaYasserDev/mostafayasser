@@ -16,9 +16,11 @@ import {
   query,
   where,
   getDocs,
+  serverTimestamp,
   User,
 } from '@/lib/firebase';
-import { translateFirebaseError, compressImageWebp, generateMicroThumbnail } from '@/lib/admin-utils';
+import { toDate } from '@/lib/content';
+import { translateFirebaseError, compressImageWebp, generateMicroThumbnail, sanitizeSlug } from '@/lib/admin-utils';
 import AdminSidebar from '@/components/admin/AdminSidebar';
 
 export interface AdminArticle {
@@ -30,7 +32,9 @@ export interface AdminArticle {
   coverImage?: string;
   thumbnail?: string;
   publishDate?: string;
-  createdAt?: number;
+  status?: 'draft' | 'published' | 'archived';
+  createdAt?: unknown;
+  updatedAt?: unknown;
 }
 
 export default function AdminArticlesPage() {
@@ -45,6 +49,7 @@ export default function AdminArticlesPage() {
   const [shortDesc, setShortDesc] = useState('');
   const [coverImage, setCoverImage] = useState('');
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [status, setStatus] = useState<'draft' | 'published'>('draft');
 
   const [articles, setArticles] = useState<AdminArticle[]>([]);
   const [loadingArticles, setLoadingArticles] = useState(true);
@@ -199,8 +204,8 @@ export default function AdminArticlesPage() {
 
         // Sort by publishDate or createdAt desc
         items.sort((a, b) => {
-          const timeA = new Date(a.publishDate || a.createdAt || 0).getTime();
-          const timeB = new Date(b.publishDate || b.createdAt || 0).getTime();
+          const timeA = toDate(a.publishDate || a.createdAt);
+          const timeB = toDate(b.publishDate || b.createdAt);
           return timeB - timeA;
         });
 
@@ -283,6 +288,8 @@ export default function AdminArticlesPage() {
     setShortDesc(art.shortDescription || '');
     setCoverImage(art.coverImage || '');
     setSelectedFile(null);
+    // Legacy documents predate the status field and are already live.
+    setStatus(art.status === 'draft' || art.status === 'archived' ? 'draft' : 'published');
 
     if (quillInstance.current) {
       quillInstance.current.root.innerHTML = art.content || '';
@@ -299,6 +306,7 @@ export default function AdminArticlesPage() {
     setShortDesc('');
     setCoverImage('');
     setSelectedFile(null);
+    setStatus('draft');
     if (quillInstance.current) {
       quillInstance.current.root.innerHTML = '';
     }
@@ -349,7 +357,12 @@ export default function AdminArticlesPage() {
         setProgressMsg('');
       }
 
-      let targetSlug = slug.trim().replace(/-+$/, '');
+      let targetSlug = sanitizeSlug(slug);
+      if (!targetSlug) {
+        setStatusMsg({ text: 'الرابط (slug) يجب أن يحتوي أحرفاً إنجليزية أو أرقاماً.', type: 'error' });
+        setIsSubmitting(false);
+        return;
+      }
 
       // Check slug uniqueness
       const slugQuery = query(collection(db, 'articles'), where('slug', '==', targetSlug));
@@ -369,18 +382,25 @@ export default function AdminArticlesPage() {
         shortDescription: shortDesc.trim(),
         content: htmlContent,
         coverImage: finalCoverImage || null,
-        thumbnail: finalThumbnail || undefined,
-        updatedAt: Date.now(),
+        thumbnail: finalThumbnail || null,
+        status,
+        updatedAt: serverTimestamp(),
       };
 
       if (!articleId) {
         articlePayload.publishDate = new Date().toISOString().split('T')[0];
-        articlePayload.createdAt = Date.now();
+        articlePayload.createdAt = serverTimestamp();
         await addDoc(collection(db, 'articles'), articlePayload);
-        setStatusMsg({ text: 'تمت إضافة المقال بنجاح!', type: 'success' });
+        setStatusMsg({
+          text: status === 'published' ? 'تم نشر المقال بنجاح!' : 'تم حفظ المسودة بنجاح!',
+          type: 'success',
+        });
       } else {
         await updateDoc(doc(db, 'articles', articleId), articlePayload);
-        setStatusMsg({ text: 'تم تحديث المقال بنجاح!', type: 'success' });
+        setStatusMsg({
+          text: status === 'published' ? 'تم تحديث المقال ونشره!' : 'تم حفظ المسودة!',
+          type: 'success',
+        });
       }
 
       handleCancelEdit();
@@ -463,7 +483,7 @@ export default function AdminArticlesPage() {
                 placeholder="مثال: my-new-article"
                 dir="ltr"
                 value={slug}
-                onChange={(e) => setSlug(e.target.value)}
+                onChange={(e) => setSlug(sanitizeSlug(e.target.value))}
                 required
               />
               <small style={{ color: 'var(--admin-text-muted)', fontSize: '0.8rem' }}>
@@ -573,6 +593,19 @@ export default function AdminArticlesPage() {
               )}
             </div>
 
+            <div className="form-group">
+              <label htmlFor="art-status">حالة النشر</label>
+              <select
+                id="art-status"
+                className="form-control"
+                value={status}
+                onChange={(e) => setStatus(e.target.value as 'draft' | 'published')}
+              >
+                <option value="draft">مسودة (غير ظاهرة للزوار)</option>
+                <option value="published">منشور (ظاهرة للزوار ومحركات البحث)</option>
+              </select>
+            </div>
+
             <div className="form-actions" style={{ display: 'flex', gap: '10px', marginTop: '20px' }}>
               <button
                 type="submit"
@@ -580,7 +613,7 @@ export default function AdminArticlesPage() {
                 id="submit-btn"
                 disabled={isSubmitting}
               >
-                {isSubmitting ? 'جاري الحفظ...' : articleId ? 'تحديث المقال' : 'حفظ المقال'}
+                {isSubmitting ? 'جاري الحفظ...' : status === 'published' ? (articleId ? 'تحديث ونشر' : 'نشر المقال') : 'حفظ المسودة'}
               </button>
 
               {articleId && (
@@ -837,7 +870,9 @@ export default function AdminArticlesPage() {
                     borderRadius: '8px',
                     background: '#fff',
                   }}
-                  sandbox="allow-scripts allow-downloads allow-popups allow-popups-to-escape-sandbox"
+                  sandbox="allow-popups allow-downloads"
+                  referrerPolicy="no-referrer"
+                  loading="lazy"
                 />
               </div>
             </div>

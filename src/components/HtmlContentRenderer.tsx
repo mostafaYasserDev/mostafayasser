@@ -10,6 +10,17 @@ interface Props {
   className?: string;
 }
 
+/**
+ * Applies the hardened sandbox policy to any iframe rendered from article HTML.
+ * Raw iframes created by editors are treated the same as generated embeds.
+ */
+function hardenIframe(iframe: HTMLIFrameElement, title: string) {
+  iframe.setAttribute('sandbox', HTML_EMBED_SANDBOX);
+  iframe.setAttribute('referrerpolicy', 'no-referrer');
+  iframe.setAttribute('loading', 'lazy');
+  if (!iframe.getAttribute('title')) iframe.setAttribute('title', title);
+}
+
 export default function HtmlContentRenderer({ content, className = 'detail-content' }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -44,6 +55,7 @@ export default function HtmlContentRenderer({ content, className = 'detail-conte
       ].join(';');
       iframe.setAttribute('sandbox', HTML_EMBED_SANDBOX);
       iframe.srcdoc = prepareEmbeddedHtml(trimmed);
+      hardenIframe(iframe, 'محتوى المقال');
 
       container.appendChild(iframe);
       iframes.push(iframe);
@@ -54,6 +66,11 @@ export default function HtmlContentRenderer({ content, className = 'detail-conte
         ADD_ATTR: ['target', 'data-html-src', 'style', 'class'],
       });
       container.innerHTML = cleanHtml;
+
+      // Harden every iframe that came directly from the editor content.
+      container.querySelectorAll('iframe').forEach((frame) => {
+        hardenIframe(frame, 'محتوى مضمّن');
+      });
 
       // Ensure all inline-btn links open safely in new tab
       container.querySelectorAll('a.inline-btn').forEach((a) => {
@@ -90,6 +107,7 @@ export default function HtmlContentRenderer({ content, className = 'detail-conte
           ].join(';');
           iframe.setAttribute('sandbox', HTML_EMBED_SANDBOX);
           iframe.srcdoc = html;
+          hardenIframe(iframe, 'محتوى HTML مضمّن');
 
           div.parentNode?.replaceChild(iframe, div);
           iframes.push(iframe);

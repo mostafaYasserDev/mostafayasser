@@ -14,6 +14,7 @@ import {
   query,
   User,
 } from '@/lib/firebase';
+import { toDate } from '@/lib/content';
 import { translateFirebaseError } from '@/lib/admin-utils';
 import AdminSidebar from '@/components/admin/AdminSidebar';
 
@@ -23,7 +24,7 @@ export interface AdminMessage {
   email: string;
   message: string;
   date?: string;
-  createdAt?: number;
+  createdAt?: unknown;
   read?: boolean;
 }
 
@@ -70,9 +71,9 @@ export default function AdminMessagesPage() {
 
         // Sort by date / createdAt descending
         items.sort((a, b) => {
-          const timeA = new Date(a.date || a.createdAt || 0).getTime();
-          const timeB = new Date(b.date || b.createdAt || 0).getTime();
-          return timeB - timeA;
+          const timeA = a.date ? new Date(a.date).getTime() : toDate(a.createdAt);
+          const timeB = b.date ? new Date(b.date).getTime() : toDate(b.createdAt);
+          return (Number.isNaN(timeB) ? 0 : timeB) - (Number.isNaN(timeA) ? 0 : timeA);
         });
 
         setMessages(items);
@@ -88,10 +89,10 @@ export default function AdminMessagesPage() {
   }, [currentUser]);
 
   // Format Date Helper
-  const formatDate = (dateVal?: string | number) => {
+  const formatDate = (dateVal?: string | unknown) => {
     if (!dateVal) return '—';
     try {
-      const d = new Date(dateVal);
+      const d = new Date(typeof dateVal === 'string' ? dateVal : toDate(dateVal));
       if (isNaN(d.getTime())) return String(dateVal);
       return (
         d.toLocaleDateString('ar-EG', {

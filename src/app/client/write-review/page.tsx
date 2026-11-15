@@ -3,7 +3,7 @@
 
 import React, { useState } from 'react';
 import Link from 'next/link';
-import { db, collection, addDoc } from '@/lib/firebase';
+import TurnstileWidget, { TURNSTILE_SITE_KEY } from '@/components/TurnstileWidget';
 
 export default function WriteReviewPage() {
   const [clientName, setClientName] = useState('');
@@ -13,6 +13,8 @@ export default function WriteReviewPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSubmitted, setIsSubmitted] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [turnstileToken, setTurnstileToken] = useState('');
+  const [turnstileReset, setTurnstileReset] = useState(0);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -37,21 +39,39 @@ export default function WriteReviewPage() {
       return;
     }
 
+    if (TURNSTILE_SITE_KEY && !turnstileToken) {
+      setErrorMsg('يرجى إكمال التحقق الأمني أولاً.');
+      return;
+    }
+
     setIsSubmitting(true);
 
     try {
-      await addDoc(collection(db, 'reviews'), {
-        clientName: trimmedName,
-        serviceName: serviceName.trim(),
-        reviewText: trimmedReview,
-        date: new Date().toISOString().split('T')[0],
-        createdAt: Date.now(),
-        visible: false, // Pending admin approval
+      const res = await fetch('/api/forms/reviews', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          clientName: trimmedName,
+          serviceName: serviceName.trim(),
+          reviewText: trimmedReview,
+          website: hp,
+          turnstileToken,
+        }),
       });
+
+      const result = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setTurnstileToken('');
+        setTurnstileReset((value) => value + 1);
+        setErrorMsg(result.error || 'حدث خطأ أثناء إرسال الرأي. يرجى المحاولة لاحقاً.');
+        return;
+      }
 
       setIsSubmitted(true);
     } catch (err) {
       console.error('Error submitting review:', err);
+      setTurnstileToken('');
+      setTurnstileReset((value) => value + 1);
       setErrorMsg('حدث خطأ أثناء إرسال الرأي. يرجى المحاولة لاحقاً.');
     } finally {
       setIsSubmitting(false);
@@ -179,6 +199,12 @@ export default function WriteReviewPage() {
                   }}
                 />
               </div>
+
+              <TurnstileWidget
+                onVerify={setTurnstileToken}
+                resetKey={turnstileReset}
+                className="form-group"
+              />
 
               <button
                 type="submit"

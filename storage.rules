@@ -1,18 +1,13 @@
 rules_version = '2';
 
+// Firebase Storage requires the Blaze plan, so this project stores images as
+// Firestore `media` documents and serves them as static assets from
+// `public/content`. Storage is intentionally disabled to avoid accidental
+// usage and billing.
 service firebase.storage {
   match /b/{bucket}/o {
-    function isAdmin() {
-      return request.auth != null
-        && request.auth.token.email == 'moustafa0yasser123@gmail.com';
-    }
-
     match /{allPaths=**} {
-      allow read: if true;
-      allow create, update: if isAdmin()
-        && request.resource.size < 5 * 1024 * 1024
-        && request.resource.contentType.matches('^(image/.*|application/pdf)$');
-      allow delete: if isAdmin();
+      allow read, write: if false;
     }
   }
 }

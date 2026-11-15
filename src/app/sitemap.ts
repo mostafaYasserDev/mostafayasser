@@ -1,87 +1,46 @@
 import { MetadataRoute } from 'next';
-import { db, collection, getDocs } from '@/lib/firebase';
-
-const SITE_URL = 'https://mostafayasser.online';
+import { fetchPublishedDocs, toDate } from '@/lib/content';
+import { absoluteUrl } from '@/lib/site';
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
+  const now = new Date();
+
   const staticRoutes: MetadataRoute.Sitemap = [
-    {
-      url: `${SITE_URL}`,
-      lastModified: new Date(),
-      changeFrequency: 'weekly',
-      priority: 1.0,
-    },
-    {
-      url: `${SITE_URL}/services`,
-      lastModified: new Date(),
-      changeFrequency: 'weekly',
-      priority: 0.9,
-    },
-    {
-      url: `${SITE_URL}/projects`,
-      lastModified: new Date(),
-      changeFrequency: 'weekly',
-      priority: 0.9,
-    },
-    {
-      url: `${SITE_URL}/articles`,
-      lastModified: new Date(),
-      changeFrequency: 'daily',
-      priority: 0.9,
-    },
-    {
-      url: `${SITE_URL}/contact`,
-      lastModified: new Date(),
-      changeFrequency: 'monthly',
-      priority: 0.8,
-    },
-    {
-      url: `${SITE_URL}/donation`,
-      lastModified: new Date(),
-      changeFrequency: 'monthly',
-      priority: 0.7,
-    },
+    { url: absoluteUrl('/'), lastModified: now, changeFrequency: 'weekly', priority: 1.0 },
+    { url: absoluteUrl('/services'), lastModified: now, changeFrequency: 'weekly', priority: 0.9 },
+    { url: absoluteUrl('/projects'), lastModified: now, changeFrequency: 'weekly', priority: 0.9 },
+    { url: absoluteUrl('/articles'), lastModified: now, changeFrequency: 'daily', priority: 0.9 },
+    { url: absoluteUrl('/contact'), lastModified: now, changeFrequency: 'monthly', priority: 0.8 },
+    { url: absoluteUrl('/donation'), lastModified: now, changeFrequency: 'monthly', priority: 0.7 },
   ];
 
   try {
-    // 1. Fetch Articles
-    const articlesSnap = await getDocs(collection(db, 'articles'));
-    const articleRoutes: MetadataRoute.Sitemap = articlesSnap.docs.map((doc) => {
-      const data = doc.data();
-      const slug = data.slug || doc.id;
-      return {
-        url: `${SITE_URL}/article/${encodeURIComponent(slug)}`,
-        lastModified: data.publishDate ? new Date(data.publishDate) : new Date(),
-        changeFrequency: 'weekly',
-        priority: 0.85,
-      };
-    });
+    const [articles, projects, services] = await Promise.all([
+      fetchPublishedDocs('articles'),
+      fetchPublishedDocs('projects'),
+      fetchPublishedDocs('services'),
+    ]);
 
-    // 2. Fetch Projects
-    const projectsSnap = await getDocs(collection(db, 'projects'));
-    const projectRoutes: MetadataRoute.Sitemap = projectsSnap.docs.map((doc) => {
-      const data = doc.data();
-      const slug = data.slug || doc.id;
-      return {
-        url: `${SITE_URL}/project/${encodeURIComponent(slug)}`,
-        lastModified: data.createdAt ? new Date(data.createdAt) : new Date(),
-        changeFrequency: 'weekly',
-        priority: 0.85,
-      };
-    });
+    const articleRoutes: MetadataRoute.Sitemap = articles.map((data) => ({
+      url: absoluteUrl(`/article/${encodeURIComponent(String(data.slug || data.id))}`),
+      lastModified: new Date(toDate(data.updatedAt || data.publishDate || data.createdAt) || Date.now()),
+      changeFrequency: 'weekly',
+      priority: 0.85,
+    }));
 
-    // 3. Fetch Services
-    const servicesSnap = await getDocs(collection(db, 'services'));
-    const serviceRoutes: MetadataRoute.Sitemap = servicesSnap.docs.map((doc) => {
-      const data = doc.data();
-      const slug = data.slug || doc.id;
-      return {
-        url: `${SITE_URL}/service/${encodeURIComponent(slug)}`,
-        lastModified: data.createdAt ? new Date(data.createdAt) : new Date(),
-        changeFrequency: 'monthly',
-        priority: 0.8,
-      };
-    });
+    const projectRoutes: MetadataRoute.Sitemap = projects.map((data) => ({
+      url: absoluteUrl(`/project/${encodeURIComponent(String(data.slug || data.id))}`),
+      lastModified: new Date(toDate(data.updatedAt || data.createdAt) || Date.now()),
+      changeFrequency: 'weekly',
+      priority: 0.85,
+    }));
+
+    const serviceRoutes: MetadataRoute.Sitemap = services.map((data) => ({
+      url: absoluteUrl(`/service/${encodeURIComponent(String(data.slug || data.id))}`),
+      lastModified: new Date(toDate(data.updatedAt || data.createdAt) || Date.now()),
+      changeFrequency: 'monthly',
+      priority: 0.8,
+    }));
 
     return [...staticRoutes, ...articleRoutes, ...projectRoutes, ...serviceRoutes];
   } catch (err) {

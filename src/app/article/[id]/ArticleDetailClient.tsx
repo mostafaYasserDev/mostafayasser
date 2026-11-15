@@ -5,6 +5,7 @@ import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { PublicArticle, fetchDocBySlugOrId, robustDecode } from '@/lib/public-fetch';
+import { fetchPublishedDocs } from '@/lib/content';
 import HtmlContentRenderer from '@/components/HtmlContentRenderer';
 
 interface Props {
@@ -68,12 +69,10 @@ export default function ArticleDetailClient({ initialArticle, paramId }: Props) 
   useEffect(() => {
     async function loadRelated() {
       try {
-        const { collection, getDocs, limit, query } = await import('@/lib/firebase');
-        const snap = await getDocs(query(collection((await import('@/lib/firebase')).db, 'articles'), limit(20)));
+        const docs = await fetchPublishedDocs<PublicArticle>('articles');
         const items: PublicArticle[] = [];
-        snap.forEach((d) => {
-          const data = d.data();
-          const docId = d.id;
+        docs.forEach((data) => {
+          const docId = data.id;
           const docSlug = data.slug || '';
           if (docId !== article?.id && docSlug !== article?.slug && docSlug !== article?.id && docId !== article?.slug) {
             items.push({

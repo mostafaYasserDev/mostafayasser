@@ -3,102 +3,220 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
+    // ---------------------------------------------------------------------
+    // Identity
+    // ---------------------------------------------------------------------
+    // The `admin` custom claim is the long-term authorization source.
+    // The email fallback keeps the current owner locked in until
+    // `npm run claims:grant -- <email>` has been executed. Remove it after
+    // the claim is provisioned (see README > Admin claims).
     function isAdmin() {
-      // Temporary email allow-list until a Firebase custom admin claim is provisioned.
       return request.auth != null
-        && request.auth.token.email == 'moustafa0yasser123@gmail.com';
+        && (request.auth.token.admin == true
+          || request.auth.token.email == 'moustafa0yasser123@gmail.com');
     }
 
-    function safePlainText(value, minLen, maxLen) {
+    // Public content is readable only when published. Drafts and archived
+    // documents never leave the admin surface.
+    function isPublished(data) {
+      return data.status == 'published';
+    }
+
+    // ---------------------------------------------------------------------
+    // Validation helpers
+    // ---------------------------------------------------------------------
+    function isText(value, minLen, maxLen) {
       return value is string
         && value.size() >= minLen
-        && value.size() <= maxLen
-        && !value.matches('.*[<>].*')
-        && !value.matches('(?i).*(<script|javascript:|onerror|onload|onclick|onmouseover|<iframe|<object|<embed).*');
+        && value.size() <= maxLen;
     }
 
-    function safeOptionalText(value, maxLen) {
-      return value == null
-        || (value is string && value.size() <= maxLen && !value.matches('.*[<>].*'));
+    function optText(data, field, maxLen) {
+      return !(field in data)
+        || data[field] == null
+        || (data[field] is string && data[field].size() <= maxLen);
     }
 
-    function validMessage() {
-      let d = request.resource.data;
-      return d.keys().hasAll(['name', 'email', 'message', 'date', 'read'])
-        && safePlainText(d.name, 2, 100)
-        && safePlainText(d.email, 5, 120)
-        && d.email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$')
-        && safePlainText(d.message, 10, 3000)
-        && d.read == false
-        && d.date is string
-        && d.date.size() <= 40
-        && (!('source' in d) || safeOptionalText(d.source, 40));
+    function optBool(data, field) {
+      return !(field in data) || data[field] == null || data[field] is bool;
     }
 
-    function validReview() {
-      let d = request.resource.data;
-      return d.keys().hasAll(['clientName', 'reviewText', 'visible', 'date'])
-        && safePlainText(d.clientName, 2, 100)
-        && safePlainText(d.reviewText, 10, 2000)
-        && d.visible == false
-        && d.date is string
-        && d.date.size() <= 40
-        && (!('serviceName' in d) || safeOptionalText(d.serviceName, 120))
-        && (!('source' in d) || safeOptionalText(d.source, 40));
+    // Every admin mutation must carry a server timestamp. This prevents a
+    // client from back-dating or forging modification times.
+    function validTouch(data) {
+      return data.updatedAt is timestamp && data.updatedAt == request.time;
     }
 
-    function validDonationSuggestion() {
-      let d = request.resource.data;
-      return d.keys().hasAll(['name', 'message', 'date', 'read'])
-        && safePlainText(d.name, 2, 100)
-        && safePlainText(d.message, 5, 2000)
-        && d.read == false
-        && d.date is string
-        && d.date.size() <= 40
-        && (!('source' in d) || safeOptionalText(d.source, 40));
+    function validCreateTimes(data) {
+      return data.createdAt is timestamp && data.createdAt == request.time;
     }
 
+    function validSlug(value) {
+      return isText(value, 1, 160)
+        // Underscores are allowed for legacy slugs (e.g. download-al_ribat-app)
+        // so existing public URLs keep working.
+        && value.matches('^[a-z0-9]+(?:[-_][a-z0-9]+)*$');
+    }
+
+    function validStatus(value) {
+      return value in ['draft', 'published', 'archived'];
+    }
+
+    function validArticle(data) {
+      return data.keys().hasAll(['title', 'slug', 'status', 'content', 'updatedAt'])
+        && isText(data.title, 1, 160)
+        && validSlug(data.slug)
+        && validStatus(data.status)
+        && isText(data.content, 0, 900000)
+        && optText(data, 'shortDescription', 500)
+        && optText(data, 'coverImage', 1000000)
+        && optText(data, 'thumbnail', 250000)
+        && optText(data, 'publishDate', 40)
+        && optText(data, 'author', 120)
+        && validTouch(data);
+    }
+
+    function validProject(data) {
+      return data.keys().hasAll(['title', 'slug', 'status', 'fullDescription', 'updatedAt'])
+        && isText(data.title, 1, 160)
+        && validSlug(data.slug)
+        && validStatus(data.status)
+        && isText(data.fullDescription, 0, 900000)
+        && optText(data, 'technologies', 500)
+        && optText(data, 'shortDescription', 500)
+        && optText(data, 'demoLink', 500)
+        && optText(data, 'githubLink', 500)
+        && optText(data, 'mainImage', 1000000)
+        && optText(data, 'thumbnail', 250000)
+        && optBool(data, 'featured')
+        && validTouch(data);
+    }
+
+    function validService(data) {
+      return data.keys().hasAll(['title', 'slug', 'status', 'description', 'updatedAt'])
+        && isText(data.title, 1, 160)
+        && validSlug(data.slug)
+        && validStatus(data.status)
+        && isText(data.description, 0, 900000)
+        && optText(data, 'shortDescription', 500)
+        && optText(data, 'mainImage', 1000000)
+        && optText(data, 'thumbnail', 250000)
+        && optBool(data, 'featured')
+        && validTouch(data);
+    }
+
+    function validDonation(data) {
+      return data.keys().hasAll(['title', 'url', 'active', 'updatedAt'])
+        && isText(data.title, 1, 160)
+        && isText(data.url, 1, 500)
+        && data.active is bool
+        && optText(data, 'icon', 250000)
+        && optText(data, 'description', 500)
+        && validTouch(data);
+    }
+
+    function validMedia(data) {
+      return data.keys().hasAll(['data', 'mime', 'hash', 'width', 'height', 'public', 'updatedAt'])
+        && isText(data.data, 1, 1000000)
+        && isText(data.mime, 1, 100)
+        && data.mime.matches('^image/(jpeg|png|webp|gif|avif)$')
+        && isText(data.hash, 1, 128)
+        && data.width is int && data.width > 0
+        && data.height is int && data.height > 0
+        && data.public is bool
+        && optText(data, 'alt', 300)
+        && validTouch(data);
+    }
+
+    // ---------------------------------------------------------------------
+    // Public forms
+    // ---------------------------------------------------------------------
+    // Public writes are intentionally disabled. They go through the Worker
+    // API (/api/forms/*) which verifies Turnstile and writes with a service
+    // account, bypassing these rules.
     match /messages/{docId} {
       allow read, update, delete: if isAdmin();
-      allow create: if validMessage();
+      allow create: if false;
     }
 
     match /reviews/{docId} {
       allow read: if resource.data.visible == true || isAdmin();
-      allow create: if validReview();
-      allow update, delete: if isAdmin();
-    }
-
-    match /settings/{docId} {
-      allow read: if docId in ['contact', 'general'];
-      allow write: if isAdmin();
-    }
-
-    match /services/{docId} {
-      allow read: if true;
-      allow write: if isAdmin();
-    }
-
-    match /projects/{docId} {
-      allow read: if true;
-      allow write: if isAdmin();
-    }
-
-    match /articles/{docId} {
-      allow read: if true;
-      allow write: if isAdmin();
-    }
-
-    match /donations/{docId} {
-      allow read: if resource.data.active == true || isAdmin();
-      allow write: if isAdmin();
+      allow update, delete: if isAdmin() && validTouch(request.resource.data);
+      allow create: if false;
     }
 
     match /donation_suggestions/{docId} {
       allow read, update, delete: if isAdmin();
-      allow create: if validDonationSuggestion();
+      allow create: if false;
     }
 
+    // ---------------------------------------------------------------------
+    // Settings
+    // ---------------------------------------------------------------------
+    match /settings/{docId} {
+      allow read: if docId in ['contact', 'general'] || isAdmin();
+      allow write: if isAdmin() && validTouch(request.resource.data);
+    }
+
+    // ---------------------------------------------------------------------
+    // Public content
+    // ---------------------------------------------------------------------
+    match /articles/{docId} {
+      allow read: if isPublished(resource.data) || isAdmin();
+      allow create: if isAdmin()
+        && validArticle(request.resource.data)
+        && validCreateTimes(request.resource.data);
+      allow update: if isAdmin() && validArticle(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /projects/{docId} {
+      allow read: if isPublished(resource.data) || isAdmin();
+      allow create: if isAdmin()
+        && validProject(request.resource.data)
+        && validCreateTimes(request.resource.data);
+      allow update: if isAdmin() && validProject(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /services/{docId} {
+      allow read: if isPublished(resource.data) || isAdmin();
+      allow create: if isAdmin()
+        && validService(request.resource.data)
+        && validCreateTimes(request.resource.data);
+      allow update: if isAdmin() && validService(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    // ---------------------------------------------------------------------
+    // Donations
+    // ---------------------------------------------------------------------
+    match /donations/{docId} {
+      allow read: if resource.data.active == true || isAdmin();
+      allow create: if isAdmin()
+        && validDonation(request.resource.data)
+        && validCreateTimes(request.resource.data);
+      allow update: if isAdmin() && validDonation(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    // ---------------------------------------------------------------------
+    // Media (free image storage inside Firestore)
+    // ---------------------------------------------------------------------
+    // Published media is readable so the build can extract it into static
+    // assets. Private/draft media is admin-only.
+    match /media/{docId} {
+      allow read: if resource.data.public == true || isAdmin();
+      allow create: if isAdmin()
+        && validMedia(request.resource.data)
+        && validCreateTimes(request.resource.data);
+      allow update: if isAdmin() && validMedia(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    // ---------------------------------------------------------------------
+    // Deny everything else
+    // ---------------------------------------------------------------------
     match /{document=**} {
       allow read, write: if false;
     }

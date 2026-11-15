@@ -17,14 +17,20 @@ export interface ReviewData {
   visible?: boolean;
 }
 
-export default function ReviewsSection() {
+interface Props {
+  initialReviews?: ReviewData[];
+}
+
+export default function ReviewsSection({ initialReviews }: Props = {}) {
   const sectionRef = useRef<HTMLElement>(null);
-  const [reviews, setReviews] = useState<ReviewData[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [reviews, setReviews] = useState<ReviewData[]>(initialReviews || []);
+  const [loading, setLoading] = useState(!initialReviews);
   const [error, setError] = useState(false);
-  const hasLoadedRef = useRef(false);
+  const hasLoadedRef = useRef(Boolean(initialReviews));
 
   useEffect(() => {
+    if (initialReviews) return;
+
     // 1. Try cache
     const cached = getCachedData<ReviewData[]>('public_reviews');
     if (cached) {

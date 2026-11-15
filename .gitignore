@@ -20,6 +20,8 @@
 # debug
 npm-debug.log*
 yarn-debug.log*
+firestore-debug.log
+.firebase/
 yarn-error.log*
 
 # local env files

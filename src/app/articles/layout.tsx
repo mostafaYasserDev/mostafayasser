@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { absoluteUrl } from '@/lib/site';
 
 export const metadata: Metadata = {
   title: 'المقالات والتدوينات التقنية | مصطفى ياسر - جذع',
@@ -21,7 +22,7 @@ export const metadata: Metadata = {
     title: 'المقالات والتدوينات التقنية | مصطفى ياسر - جذع',
     description:
       'مقالات وحكايات تقنية متجددة في هندسة وتطوير الويب بقلم مصطفى ياسر.',
-    url: 'https://mostafayasser.online/articles',
+    url: absoluteUrl('/articles'),
   },
 };
 

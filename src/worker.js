@@ -6,6 +6,351 @@
 const FIRESTORE_BASE =
   'https://firestore.googleapis.com/v1/projects/jidhe-trunk/databases/(default)/documents';
 
+// Only these collections may be resolved through the public /img/* route.
+// Without an allowlist, any Firestore collection could be exposed as an image.
+const ALLOWED_IMAGE_COLLECTIONS = new Set(['articles', 'projects', 'services']);
+
+// Raster formats only: never serve image/svg+xml from the main origin (it can run script).
+const ALLOWED_IMAGE_MIME = new Set([
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+  'image/avif',
+]);
+
+// Firestore documents are capped at 1MiB; base64 grows by ~33%.
+const MAX_BASE64_LENGTH = 1_400_000;
+
+// Cloudflare Workers Free has a 10ms CPU budget. Abort slow Firestore calls so a
+// hanging backend cannot pin a request until the platform timeout.
+const FIRESTORE_TIMEOUT_MS = 4000;
+
+// ---------------------------------------------------------------------------
+// Public form API
+// ---------------------------------------------------------------------------
+// Public forms never write to Firestore from the browser: the security rules
+// close create access, and this Worker verifies Turnstile, validates the body,
+// then writes with a service account (which bypasses the rules).
+const FORM_COLLECTIONS = {
+  messages: 'messages',
+  reviews: 'reviews',
+  'donation-suggestions': 'donation_suggestions',
+};
+
+const TURNSTILE_VERIFY_URL =
+  'https://challenges.cloudflare.com/turnstile/v0/siteverify';
+
+const MAX_BODY_BYTES = 16 * 1024;
+
+// Very small per-isolate rate limit. Cloudflare may run several isolates, so
+// this is a speed bump, not a hard quota; Turnstile is the real gate.
+const RATE_LIMIT_WINDOW_MS = 10 * 60 * 1000;
+const RATE_LIMIT_MAX = 5;
+const rateBuckets = new Map();
+
+function isRateLimited(ip) {
+  const now = Date.now();
+  if (rateBuckets.size > 5000) {
+    for (const [key, bucket] of rateBuckets) {
+      if (bucket.resetAt <= now) rateBuckets.delete(key);
+    }
+  }
+  const bucket = rateBuckets.get(ip);
+  if (!bucket || bucket.resetAt <= now) {
+    rateBuckets.set(ip, { count: 1, resetAt: now + RATE_LIMIT_WINDOW_MS });
+    return false;
+  }
+  bucket.count += 1;
+  return bucket.count > RATE_LIMIT_MAX;
+}
+
+function jsonResponse(status, payload) {
+  return new Response(JSON.stringify(payload), {
+    status,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+    },
+  });
+}
+
+function pemToArrayBuffer(pem) {
+  const normalized = String(pem || '').replace(/\\n/g, '\n');
+  const body = normalized
+    .replace(/-----BEGIN PRIVATE KEY-----/g, '')
+    .replace(/-----END PRIVATE KEY-----/g, '')
+    .replace(/\s+/g, '');
+  const binary = atob(body);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes.buffer;
+}
+
+function base64Url(input) {
+  const bytes = typeof input === 'string' ? new TextEncoder().encode(input) : new Uint8Array(input);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary).replace(/=+$/g, '').replace(/\+/g, '-').replace(/\//g, '_');
+}
+
+let cachedAccessToken = null;
+
+async function getFirestoreAccessToken(env) {
+  const now = Math.floor(Date.now() / 1000);
+  if (cachedAccessToken && cachedAccessToken.expiresAt > now + 60) {
+    return cachedAccessToken.token;
+  }
+
+  const header = base64Url(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
+  const payload = base64Url(
+    JSON.stringify({
+      iss: env.FIREBASE_CLIENT_EMAIL,
+      scope: 'https://www.googleapis.com/auth/datastore',
+      aud: 'https://oauth2.googleapis.com/token',
+      iat: now,
+      exp: now + 3600,
+    })
+  );
+  const unsigned = `${header}.${payload}`;
+
+  const key = await crypto.subtle.importKey(
+    'pkcs8',
+    pemToArrayBuffer(env.FIREBASE_PRIVATE_KEY),
+    { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
+    false,
+    ['sign']
+  );
+  const signature = await crypto.subtle.sign(
+    'RSASSA-PKCS1-v1_5',
+    key,
+    new TextEncoder().encode(unsigned)
+  );
+
+  const assertion = `${unsigned}.${base64Url(signature)}`;
+  const res = await fetchWithTimeout('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+      assertion,
+    }).toString(),
+  });
+
+  if (!res.ok) {
+    const detail = await res.text();
+    throw new Error(`Service account token exchange failed: ${res.status} ${detail.slice(0, 200)}`);
+  }
+
+  const data = await res.json();
+  cachedAccessToken = {
+    token: data.access_token,
+    expiresAt: now + (Number(data.expires_in) || 3600),
+  };
+  return cachedAccessToken.token;
+}
+
+async function verifyTurnstile(env, token, ip) {
+  const secret = env.TURNSTILE_SECRET_KEY;
+  if (!secret) {
+    return { ok: false, status: 503, message: 'النماذج غير مفعّلة على الخادم بعد.' };
+  }
+  if (!token || typeof token !== 'string' || token.length > 2048) {
+    return { ok: false, status: 400, message: 'تحقق الأمان مطلوب. حدّث الصفحة وحاول مرة أخرى.' };
+  }
+
+  const body = new URLSearchParams({ secret, response: token });
+  if (ip) body.set('remoteip', ip);
+
+  const res = await fetchWithTimeout(TURNSTILE_VERIFY_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: body.toString(),
+  });
+
+  if (!res.ok) {
+    return { ok: false, status: 502, message: 'تعذر التحقق من الطلب. حاول لاحقاً.' };
+  }
+
+  const result = await res.json();
+  if (!result.success) {
+    return { ok: false, status: 400, message: 'فشل التحقق من أنك لست روبوتاً. أعد المحاولة.' };
+  }
+  return { ok: true };
+}
+
+function asString(value, { min = 0, max = 1000 } = {}) {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (trimmed.length < min || trimmed.length > max) return null;
+  return trimmed;
+}
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function validateMessage(body) {
+  const name = asString(body.name, { min: 2, max: 100 });
+  const email = asString(body.email, { min: 5, max: 200 });
+  const message = asString(body.message, { min: 5, max: 5000 });
+  if (!name || !email || !EMAIL_RE.test(email) || !message) {
+    return { error: 'يرجى إدخال اسم صحيح وبريد إلكتروني ورسالة بين 5 و5000 حرف.' };
+  }
+  return { data: { name, email, message, read: false } };
+}
+
+function validateReview(body) {
+  const clientName = asString(body.clientName, { min: 2, max: 100 });
+  const serviceName = asString(body.serviceName, { min: 0, max: 150 }) || '';
+  const reviewText = asString(body.reviewText, { min: 10, max: 3000 });
+  if (!clientName || !reviewText) {
+    return { error: 'يرجى إدخال اسم صحيح ورأي بين 10 و3000 حرف.' };
+  }
+  return { data: { clientName, serviceName, reviewText, visible: false } };
+}
+
+function validateDonationSuggestion(body) {
+  const name = asString(body.name, { min: 0, max: 100 }) || 'فاعل خير';
+  const message = asString(body.message, { min: 5, max: 2000 });
+  if (!message) {
+    return { error: 'يرجى كتابة اقتراح بين 5 و2000 حرف.' };
+  }
+  return { data: { name, message } };
+}
+
+const VALIDATORS = {
+  messages: validateMessage,
+  reviews: validateReview,
+  'donation-suggestions': validateDonationSuggestion,
+};
+
+function toFirestoreFields(data) {
+  const now = new Date().toISOString();
+  const fields = {};
+  for (const [key, value] of Object.entries(data)) {
+    if (typeof value === 'boolean') {
+      fields[key] = { booleanValue: value };
+    } else {
+      fields[key] = { stringValue: String(value) };
+    }
+  }
+  fields.createdAt = { timestampValue: now };
+  fields.updatedAt = { timestampValue: now };
+  return fields;
+}
+
+async function handleFormRequest(request, env) {
+  const url = new URL(request.url);
+  const formName = url.pathname.replace(/^\/api\/forms\//, '').replace(/\/$/, '');
+
+  const validator = VALIDATORS[formName];
+  if (!validator) {
+    return jsonResponse(404, { error: 'المسار غير موجود.' });
+  }
+
+  const origin = request.headers.get('Origin');
+  const allowedOrigin = env.SITE_URL || url.origin;
+  if (origin && origin !== allowedOrigin && origin !== url.origin) {
+    return jsonResponse(403, { error: 'طلب غير مسموح.' });
+  }
+
+  if (request.method !== 'POST') {
+    return jsonResponse(405, { error: 'طريقة غير مسموحة.' });
+  }
+
+  const contentType = request.headers.get('Content-Type') || '';
+  if (!contentType.includes('application/json')) {
+    return jsonResponse(415, { error: 'نوع المحتوى غير مدعوم.' });
+  }
+
+  const contentLength = Number(request.headers.get('Content-Length') || 0);
+  if (contentLength > MAX_BODY_BYTES) {
+    return jsonResponse(413, { error: 'الطلب كبير جداً.' });
+  }
+
+  const ip = request.headers.get('CF-Connecting-IP') || '';
+  if (ip && isRateLimited(ip)) {
+    return jsonResponse(429, { error: 'محاولات كثيرة. انتظر بضع دقائق ثم حاول مجدداً.' });
+  }
+
+  let body;
+  try {
+    const raw = await request.text();
+    if (raw.length > MAX_BODY_BYTES) {
+      return jsonResponse(413, { error: 'الطلب كبير جداً.' });
+    }
+    body = JSON.parse(raw);
+  } catch {
+    return jsonResponse(400, { error: 'صيغة الطلب غير صحيحة.' });
+  }
+
+  if (!body || typeof body !== 'object') {
+    return jsonResponse(400, { error: 'صيغة الطلب غير صحيحة.' });
+  }
+
+  // Honeypot: silently accept so bots do not learn they were blocked.
+  if (typeof body.website === 'string' && body.website.trim() !== '') {
+    return jsonResponse(200, { ok: true });
+  }
+
+  const turnstile = await verifyTurnstile(env, body.turnstileToken, ip);
+  if (!turnstile.ok) {
+    return jsonResponse(turnstile.status, { error: turnstile.message });
+  }
+
+  const validated = validator(body);
+  if (validated.error) {
+    return jsonResponse(400, { error: validated.error });
+  }
+
+  if (!env.FIREBASE_CLIENT_EMAIL || !env.FIREBASE_PRIVATE_KEY) {
+    return jsonResponse(503, { error: 'النماذج غير مفعّلة على الخادم بعد.' });
+  }
+
+  try {
+    const token = await getFirestoreAccessToken(env);
+    const projectId = env.FIREBASE_PROJECT_ID || 'jidhe-trunk';
+    const collectionId = FORM_COLLECTIONS[formName];
+    const res = await fetchWithTimeout(
+      `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/${collectionId}`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ fields: toFirestoreFields(validated.data) }),
+      }
+    );
+
+    if (!res.ok) {
+      const detail = await res.text();
+      console.error('Firestore form write failed:', res.status, detail.slice(0, 300));
+      return jsonResponse(500, { error: 'تعذر حفظ الطلب. حاول لاحقاً.' });
+    }
+
+    return jsonResponse(200, { ok: true });
+  } catch (err) {
+    console.error('Form API error:', err);
+    return jsonResponse(500, { error: 'تعذر حفظ الطلب. حاول لاحقاً.' });
+  }
+}
+
+
+async function fetchWithTimeout(input, init = {}, timeoutMs = FIRESTORE_TIMEOUT_MS) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(input, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+
 function robustDecode(str) {
   let cur = str || '';
   for (let i = 0; i < 3; i++) {
@@ -32,6 +377,10 @@ async function handleImageRequest(request) {
   }
 
   const collection = segments[0];
+  if (!ALLOWED_IMAGE_COLLECTIONS.has(collection)) {
+    return Response.redirect(defaultBanner, 302);
+  }
+
   const fileWithExt = segments.slice(1).join('/');
   const rawId = fileWithExt.replace(/\.[^/.]+$/, '');
   const decodedId = robustDecode(rawId);
@@ -44,7 +393,7 @@ async function handleImageRequest(request) {
     // 1. Try slug query
     for (const s of slugsToTry) {
       try {
-        const queryRes = await fetch(`${FIRESTORE_BASE}:runQuery`, {
+        const queryRes = await fetchWithTimeout(`${FIRESTORE_BASE}:runQuery`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -76,7 +425,7 @@ async function handleImageRequest(request) {
     if (!docFields) {
       for (const id of slugsToTry) {
         try {
-          const directRes = await fetch(`${FIRESTORE_BASE}/${collection}/${encodeURIComponent(id)}`);
+          const directRes = await fetchWithTimeout(`${FIRESTORE_BASE}/${collection}/${encodeURIComponent(id)}`);
           if (directRes.ok) {
             const data = await directRes.json();
             if (data.fields) {
@@ -89,6 +438,12 @@ async function handleImageRequest(request) {
     }
 
     if (!docFields) {
+      return Response.redirect(defaultBanner, 302);
+    }
+
+    // Never expose images belonging to drafts/archived documents.
+    const statusValue = docFields.status?.stringValue;
+    if (statusValue && statusValue !== 'published') {
       return Response.redirect(defaultBanner, 302);
     }
 
@@ -115,12 +470,19 @@ async function handleImageRequest(request) {
       if (commaIdx !== -1) {
         const header = cleanStr.slice(0, commaIdx);
         const match = header.match(/data:([^;]+)/);
-        if (match) mimeType = match[1];
+        if (match) mimeType = match[1].split(';')[0].trim().toLowerCase();
         base64Body = cleanStr.slice(commaIdx + 1);
       }
     }
 
+    if (!ALLOWED_IMAGE_MIME.has(mimeType)) {
+      return Response.redirect(defaultBanner, 302);
+    }
+
     base64Body = base64Body.replace(/\s+/g, '');
+    if (base64Body.length > MAX_BASE64_LENGTH) {
+      return Response.redirect(defaultBanner, 302);
+    }
     const binaryStr = atob(base64Body);
     const bytes = new Uint8Array(binaryStr.length);
     for (let i = 0; i < binaryStr.length; i++) {
@@ -132,7 +494,6 @@ async function handleImageRequest(request) {
         'Content-Type': mimeType,
         'Content-Length': bytes.length.toString(),
         'Cache-Control': 'public, max-age=86400, s-maxage=31536000, immutable',
-        'Access-Control-Allow-Origin': '*',
       },
     });
   } catch (err) {
@@ -149,6 +510,25 @@ const SECURITY_HEADERS = {
   'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
 };
 
+// Report-Only first: Next.js static export emits inline bootstrap scripts, so a
+// blocking policy needs a nonce/hash pipeline before it can be enforced. Watch
+// the reports, tighten, then switch to Content-Security-Policy.
+const CSP_REPORT_ONLY = [
+  "default-src 'self'",
+  "base-uri 'self'",
+  "object-src 'none'",
+  "frame-ancestors 'self'",
+  "form-action 'self'",
+  "script-src 'self' 'unsafe-inline' https://www.gstatic.com https://apis.google.com https://www.googletagmanager.com https://cdnjs.cloudflare.com https://challenges.cloudflare.com",
+  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdnjs.cloudflare.com",
+  "font-src 'self' data: https://fonts.gstatic.com https://cdnjs.cloudflare.com",
+  "img-src 'self' data: blob: https:",
+  "media-src 'self' https:",
+  "connect-src 'self' https://*.googleapis.com https://*.google-analytics.com https://*.firebaseio.com wss://*.firebaseio.com https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://challenges.cloudflare.com",
+  "frame-src 'self' https://www.youtube.com https://www.youtube-nocookie.com https://challenges.cloudflare.com https://*.firebaseapp.com",
+  'upgrade-insecure-requests',
+].join('; ');
+
 function withSecurityHeaders(response) {
   if (!response) return response;
   // If it's a redirect, return as is
@@ -159,130 +539,15 @@ function withSecurityHeaders(response) {
   for (const [key, value] of Object.entries(SECURITY_HEADERS)) {
     newHeaders.set(key, value);
   }
+  const contentType = newHeaders.get('Content-Type') || '';
+  if (contentType.includes('text/html')) {
+    newHeaders.set('Content-Security-Policy-Report-Only', CSP_REPORT_ONLY);
+  }
   return new Response(response.body, {
     status: response.status,
     statusText: response.statusText,
     headers: newHeaders,
   });
-}
-
-async function handleDynamicDetailPage(request, env, url) {
-  const pathParts = url.pathname.split('/').filter(Boolean);
-  if (pathParts.length < 2) return null;
-  const route = pathParts[0]; // 'article' | 'project' | 'service'
-  const collectionName =
-    route === 'article' ? 'articles' : route === 'project' ? 'projects' : 'services';
-  const idOrSlug = robustDecode(pathParts[1]);
-
-  let docFields = null;
-  try {
-    const queryRes = await fetch(`${FIRESTORE_BASE}:runQuery`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        structuredQuery: {
-          from: [{ collectionId: collectionName }],
-          where: {
-            fieldFilter: {
-              field: { fieldPath: 'slug' },
-              op: 'EQUAL',
-              value: { stringValue: idOrSlug },
-            },
-          },
-          limit: 1,
-        },
-      }),
-    });
-    if (queryRes.ok) {
-      const data = await queryRes.json();
-      if (Array.isArray(data) && data[0]?.document?.fields) {
-        docFields = data[0].document.fields;
-      }
-    }
-    if (!docFields) {
-      const getRes = await fetch(
-        `${FIRESTORE_BASE}/${collectionName}/${encodeURIComponent(idOrSlug)}`
-      );
-      if (getRes.ok) {
-        const data = await getRes.json();
-        if (data.fields) docFields = data.fields;
-      }
-    }
-  } catch (e) {
-    console.error('Dynamic route error:', e);
-  }
-
-  if (!docFields) {
-    return null;
-  }
-
-  // Document exists in Firestore!
-  // Fetch an existing pre-rendered HTML shell for this route type from env.ASSETS
-  const templateRoute =
-    route === 'article'
-      ? '/article/from-idea-to-scalable-product/'
-      : route === 'project'
-      ? '/project/angham-adaptive-portfolio/'
-      : '/service/KdCoJji5fShhaW1Wlxai/';
-
-  const templateReq = new Request(`${url.origin}${templateRoute}`, {
-    headers: request.headers,
-  });
-  const templateRes = await env.ASSETS.fetch(templateReq);
-  if (!templateRes || templateRes.status !== 200) {
-    return null;
-  }
-
-  const title = docFields.title?.stringValue || docFields.name?.stringValue || 'جذع';
-  const description =
-    docFields.shortDescription?.stringValue ||
-    docFields.description?.stringValue ||
-    title;
-  const pageTitle = `${title} | جذع`;
-  const canonicalUrl = `${url.origin}/${route}/${encodeURIComponent(idOrSlug)}/`;
-  const image =
-    docFields.coverImage?.stringValue || docFields.mainImage?.stringValue || '';
-  let finalImage = `${url.origin}/assets/og-banner.jpg`;
-  if (image && image.startsWith('http')) finalImage = image;
-
-  const rewriter = new HTMLRewriter()
-    .on('title', {
-      element(el) {
-        el.setInnerContent(pageTitle);
-      },
-    })
-    .on('meta[name="description"]', {
-      element(el) {
-        el.setAttribute('content', description.slice(0, 160));
-      },
-    })
-    .on('meta[property="og:title"]', {
-      element(el) {
-        el.setAttribute('content', pageTitle);
-      },
-    })
-    .on('meta[property="og:description"]', {
-      element(el) {
-        el.setAttribute('content', description.slice(0, 160));
-      },
-    })
-    .on('meta[property="og:url"]', {
-      element(el) {
-        el.setAttribute('content', canonicalUrl);
-      },
-    })
-    .on('meta[property="og:image"]', {
-      element(el) {
-        el.setAttribute('content', finalImage);
-      },
-    })
-    .on('link[rel="canonical"]', {
-      element(el) {
-        el.setAttribute('href', canonicalUrl);
-      },
-    });
-
-  return rewriter.transform(templateRes);
 }
 
 function build404Html(requestUrl) {
@@ -696,6 +961,12 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
 
+    // Public form API (Turnstile + Firestore service account).
+    // Must run before the trailing-slash redirect so POSTs are not 308'd.
+    if (url.pathname.startsWith('/api/forms')) {
+      return withSecurityHeaders(await handleFormRequest(request, env));
+    }
+
     // Auto-redirect missing trailing slash for directory routes
     if (!url.pathname.includes('.') && !url.pathname.endsWith('/')) {
       return Response.redirect(`${url.origin}${url.pathname}/${url.search}`, 308);
@@ -714,29 +985,16 @@ export default {
       return withSecurityHeaders(imgRes);
     }
 
-    // Default static assets handler with dynamic fallback
+    // Default static assets handler.
+    // Missing /article/*, /project/*, /service/* now return the real 404 instead of
+    // being rewritten from an unrelated pre-rendered template (wrong title/canonical).
     if (env.ASSETS) {
       const res = await env.ASSETS.fetch(request);
       if (res.status === 200) {
         return withSecurityHeaders(res);
       }
 
-      // If asset returned 404 and it's a detail route (/article/*, /project/*, /service/*)
-      if (
-        res.status === 404 &&
-        (url.pathname.startsWith('/article/') ||
-          url.pathname.startsWith('/project/') ||
-          url.pathname.startsWith('/service/'))
-      ) {
-        const dynamicRes = await handleDynamicDetailPage(request, env, url);
-        if (dynamicRes) {
-          return withSecurityHeaders(dynamicRes);
-        }
-        // Article/project/service really doesn't exist in Firestore -> serve custom 404 page
-        return serveNotFound(env, request);
-      }
-
-      // If HTML page route was not found, serve the custom branded 404 page
+      // If an HTML page route was not found, serve the custom branded 404 page
       if (res.status === 404 && !url.pathname.includes('.')) {
         return serveNotFound(env, request);
       }

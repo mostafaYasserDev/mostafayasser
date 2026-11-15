@@ -1,21 +1,19 @@
 import React from 'react';
 import type { Metadata } from 'next';
-import { db, collection, getDocs } from '@/lib/firebase';
 import { fetchDocBySlugOrId, PublicService, robustDecode, getPublicImageUrl } from '@/lib/public-fetch';
+import { fetchPublishedDocs } from '@/lib/content';
+import { serializeJsonLd } from '@/lib/json-ld';
+import { SITE_URL, absoluteUrl } from '@/lib/site';
 import ServiceDetailClient from './ServiceDetailClient';
 
-const SITE_URL = 'https://mostafayasser.online';
 
 export async function generateStaticParams() {
   try {
-    const snap = await getDocs(collection(db, 'services'));
+    const docs = await fetchPublishedDocs('services');
     const paramsList: { id: string }[] = [];
-    snap.forEach((d) => {
-      const data = d.data();
-      if (data.slug) {
-        paramsList.push({ id: data.slug });
-      }
-      paramsList.push({ id: d.id });
+    docs.forEach((data) => {
+      if (data.slug) paramsList.push({ id: String(data.slug) });
+      paramsList.push({ id: data.id });
     });
     return paramsList;
   } catch (err) {
@@ -43,7 +41,7 @@ export async function generateMetadata({
     service.description.replace(/<[^>]*>/g, '').slice(0, 160) ||
     `تعرف على تفاصيل ومميزات خدمة ${service.title} المقدمة من المطور مصطفى ياسر (جذع). حلول برمجية احترافية واستشارات تقنية.`;
   const image = getPublicImageUrl(service.mainImage, 'services', service.id);
-  const canonicalUrl = `${SITE_URL}/service/${encodeURIComponent(service.slug || service.id)}`;
+  const canonicalUrl = absoluteUrl(`/service/${encodeURIComponent(service.slug || service.id)}`);
 
   return {
     title,
@@ -85,8 +83,8 @@ export default async function ServiceDetailPage({
 }) {
   const service = await fetchDocBySlugOrId<PublicService>('services', params.id);
   const serviceUrl = service
-    ? `${SITE_URL}/service/${encodeURIComponent(service.slug || service.id)}`
-    : SITE_URL;
+    ? absoluteUrl(`/service/${encodeURIComponent(service.slug || service.id)}`)
+    : absoluteUrl('/');
 
   const serviceJsonLd = service
     ? {
@@ -99,7 +97,7 @@ export default async function ServiceDetailPage({
             provider: {
               '@type': 'Person',
               name: 'مصطفى ياسر',
-              url: SITE_URL,
+              url: absoluteUrl('/'),
             },
             url: serviceUrl,
             image: getPublicImageUrl(service.mainImage, 'services', service.id),
@@ -111,13 +109,13 @@ export default async function ServiceDetailPage({
                 '@type': 'ListItem',
                 position: 1,
                 name: 'الرئيسية',
-                item: SITE_URL,
+                item: absoluteUrl('/'),
               },
               {
                 '@type': 'ListItem',
                 position: 2,
                 name: 'الخدمات',
-                item: `${SITE_URL}/services`,
+                item: absoluteUrl('/services'),
               },
               {
                 '@type': 'ListItem',
@@ -136,7 +134,7 @@ export default async function ServiceDetailPage({
       {serviceJsonLd && (
         <script
           type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(serviceJsonLd) }}
+          dangerouslySetInnerHTML={{ __html: serializeJsonLd(serviceJsonLd) }}
         />
       )}
       <ServiceDetailClient initialService={service} paramId={params.id} />

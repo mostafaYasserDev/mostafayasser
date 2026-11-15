@@ -3,7 +3,7 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { db, collection, getDocs, query, limit, orderBy } from '@/lib/firebase';
+import { fetchPublishedDocs, sortByDateDesc } from '@/lib/content';
 import { getCachedData, setCachedData } from '@/lib/public-cache';
 import SkeletonCards from './SkeletonCards';
 import EmptyState from './EmptyState';
@@ -19,14 +19,22 @@ export interface ArticleData {
   featured?: boolean;
 }
 
-export default function ArticlesSection() {
+interface Props {
+  initialArticles?: ArticleData[];
+}
+
+export default function ArticlesSection({ initialArticles }: Props = {}) {
   const sectionRef = useRef<HTMLElement>(null);
-  const [articles, setArticles] = useState<ArticleData[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [articles, setArticles] = useState<ArticleData[]>(initialArticles || []);
+  const [loading, setLoading] = useState(!initialArticles);
   const [error, setError] = useState(false);
-  const hasLoadedRef = useRef(false);
+  const hasLoadedRef = useRef(Boolean(initialArticles));
 
   useEffect(() => {
+    // The build already rendered the latest articles into the static HTML;
+    // only fetch in the browser when no server data was provided.
+    if (initialArticles) return;
+
     // 1. Try cache
     const cached = getCachedData<ArticleData[]>('latest_articles');
     if (cached) {
@@ -42,28 +50,10 @@ export default function ArticlesSection() {
       try {
         setLoading(true);
         setError(false);
-        let snap;
-        try {
-          const q = query(collection(db, 'articles'), orderBy('publishDate', 'desc'), limit(3));
-          snap = await getDocs(q);
-        } catch {
-          const qFallback = query(collection(db, 'articles'), limit(6));
-          snap = await getDocs(qFallback);
-        }
+        const items = await fetchPublishedDocs<ArticleData>('articles');
 
-        const items: ArticleData[] = [];
-        snap.forEach((doc) => {
-          items.push({ id: doc.id, ...(doc.data() as Omit<ArticleData, 'id'>) });
-        });
-
-        // Ensure descending order
-        items.sort((a, b) => {
-          const dateA = new Date(a.publishDate || 0).getTime();
-          const dateB = new Date(b.publishDate || 0).getTime();
-          return dateB - dateA;
-        });
-
-        const latestThree = items.slice(0, 3);
+        // Ensure descending order and keep the latest three.
+        const latestThree = sortByDateDesc(items, 'publishDate').slice(0, 3);
         setArticles(latestThree);
         setCachedData('latest_articles', latestThree);
       } catch (err) {

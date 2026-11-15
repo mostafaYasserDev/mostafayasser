@@ -3,6 +3,7 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
 import { useRouter, usePathname } from 'next/navigation';
 import { auth, onAuthStateChanged, signOut, User } from '@/lib/firebase';
+import { isAdminEmail } from '@/lib/admin-config';
 
 interface AdminAuthContextValue {
   currentUser: User | null;
@@ -27,14 +28,65 @@ export default function AdminAuthProvider({ children }: { children: React.ReactN
   const [checkingAuth, setCheckingAuth] = useState(true);
 
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (user) => {
-      if (!user && !pathname.endsWith('/login')) {
-        router.replace('/admin/login');
+    let cancelled = false;
+    const isLoginPage =
+      pathname === '/admin/login' || pathname.startsWith('/admin/login/');
+
+    const markDenied = () => {
+      try {
+        sessionStorage.setItem('jidhe:admin-denied', '1');
+      } catch {
+        // Ignore storage failures (private mode, quota, etc.).
       }
-      setCurrentUser(user);
-      setCheckingAuth(false);
+      try {
+        window.dispatchEvent(new Event('jidhe:admin-denied'));
+      } catch {
+        // Ignore environments without window.
+      }
+    };
+
+    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+      if (cancelled) return;
+
+      if (!user) {
+        setCurrentUser(null);
+        setCheckingAuth(false);
+        if (!isLoginPage) router.replace('/admin/login');
+        return;
+      }
+
+      try {
+        const tokenResult = await user.getIdTokenResult();
+        if (cancelled) return;
+
+        const hasAdminClaim = tokenResult.claims.admin === true;
+        if (!hasAdminClaim && !isAdminEmail(user.email)) {
+          markDenied();
+          await signOut(auth);
+          if (cancelled) return;
+          setCurrentUser(null);
+          setCheckingAuth(false);
+          router.replace('/admin/login?denied=1');
+          return;
+        }
+
+        setCurrentUser(user);
+        setCheckingAuth(false);
+      } catch (err) {
+        console.error('Admin authorization check failed:', err);
+        markDenied();
+        await signOut(auth).catch(() => {});
+        if (cancelled) return;
+        setCurrentUser(null);
+        setCheckingAuth(false);
+        router.replace('/admin/login?denied=1');
+      }
     });
-    return () => unsubscribe();
+
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
   }, [router, pathname]);
 
   const handleLogout = useCallback(async () => {

@@ -3,7 +3,7 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { db, collection, getDocs, query, where, limit } from '@/lib/firebase';
+import { fetchPublishedDocs } from '@/lib/content';
 import { getCachedData, setCachedData } from '@/lib/public-cache';
 import SkeletonCards from './SkeletonCards';
 import EmptyState from './EmptyState';
@@ -18,14 +18,20 @@ export interface ServiceData {
   createdAt?: number;
 }
 
-export default function ServicesSection() {
+interface Props {
+  initialServices?: ServiceData[];
+}
+
+export default function ServicesSection({ initialServices }: Props = {}) {
   const sectionRef = useRef<HTMLElement>(null);
-  const [services, setServices] = useState<ServiceData[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [services, setServices] = useState<ServiceData[]>(initialServices || []);
+  const [loading, setLoading] = useState(!initialServices);
   const [error, setError] = useState(false);
-  const hasLoadedRef = useRef(false);
+  const hasLoadedRef = useRef(Boolean(initialServices));
 
   useEffect(() => {
+    if (initialServices) return;
+
     // 1. Try cache
     const cached = getCachedData<ServiceData[]>('featured_services');
     if (cached) {
@@ -41,17 +47,8 @@ export default function ServicesSection() {
       try {
         setLoading(true);
         setError(false);
-        const q = query(
-          collection(db, 'services'),
-          where('featured', '==', true),
-          limit(3)
-        );
-        const snap = await getDocs(q);
-
-        const items: ServiceData[] = [];
-        snap.forEach((doc) => {
-          items.push({ id: doc.id, ...(doc.data() as Omit<ServiceData, 'id'>) });
-        });
+        const all = await fetchPublishedDocs<ServiceData>('services');
+        const items = all.filter((item) => item.featured).slice(0, 3);
 
         setServices(items);
         setCachedData('featured_services', items);

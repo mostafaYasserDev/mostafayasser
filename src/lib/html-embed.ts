@@ -1,6 +1,16 @@
 const FONT_AWESOME_URL = 'https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css';
 
-export const HTML_EMBED_SANDBOX = 'allow-scripts allow-downloads allow-popups allow-popups-to-escape-sandbox allow-same-origin';
+/**
+ * Sandbox policy for embedded article HTML.
+ *
+ * SECURITY: never add `allow-same-origin` while the embed is served from the main
+ * origin. Combining it with `allow-scripts` lets the embedded document read the
+ * parent DOM, localStorage and the Firebase session (stored XSS).
+ *
+ * Scripts are intentionally disabled until embeds move to an isolated origin
+ * (Phase 1). Height reporting is therefore inactive and iframes scroll internally.
+ */
+export const HTML_EMBED_SANDBOX = 'allow-popups allow-downloads';
 export const HTML_EMBED_RESIZE_MESSAGE = 'jidhe:html-embed-resize';
 
 function normalizeOrigin(value?: string): string {

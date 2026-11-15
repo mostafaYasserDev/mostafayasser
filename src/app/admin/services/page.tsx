@@ -16,9 +16,11 @@ import {
   query,
   where,
   getDocs,
+  serverTimestamp,
   User,
 } from '@/lib/firebase';
-import { translateFirebaseError } from '@/lib/admin-utils';
+import { toDate } from '@/lib/content';
+import { translateFirebaseError, sanitizeSlug } from '@/lib/admin-utils';
 import AdminSidebar from '@/components/admin/AdminSidebar';
 
 export interface AdminService {
@@ -27,7 +29,9 @@ export interface AdminService {
   slug: string;
   description: string;
   featured?: boolean;
-  createdAt?: number;
+  status?: 'draft' | 'published' | 'archived';
+  createdAt?: unknown;
+  updatedAt?: unknown;
 }
 
 export default function AdminServicesPage() {
@@ -41,6 +45,7 @@ export default function AdminServicesPage() {
   const [slug, setSlug] = useState('');
   const [description, setDescription] = useState('');
   const [featured, setFeatured] = useState(false);
+  const [status, setStatus] = useState<'draft' | 'published'>('draft');
 
   const [services, setServices] = useState<AdminService[]>([]);
   const [loadingServices, setLoadingServices] = useState(true);
@@ -79,7 +84,7 @@ export default function AdminServicesPage() {
         });
 
         // Sort by createdAt or title
-        items.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+        items.sort((a, b) => toDate(b.createdAt) - toDate(a.createdAt));
 
         setServices(items);
         setLoadingServices(false);
@@ -110,6 +115,8 @@ export default function AdminServicesPage() {
     setSlug(srv.slug || srv.id);
     setDescription(srv.description || '');
     setFeatured(srv.featured || false);
+    // Legacy documents predate the status field and are already live.
+    setStatus(srv.status === 'draft' || srv.status === 'archived' ? 'draft' : 'published');
     setStatusMsg(null);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -121,6 +128,7 @@ export default function AdminServicesPage() {
     setSlug('');
     setDescription('');
     setFeatured(false);
+    setStatus('draft');
     setStatusMsg(null);
   };
 
@@ -150,7 +158,12 @@ export default function AdminServicesPage() {
     setStatusMsg({ text: 'جاري الحفظ...', type: 'info' });
 
     try {
-      let targetSlug = slug.trim().replace(/-+$/, '');
+      let targetSlug = sanitizeSlug(slug);
+      if (!targetSlug) {
+        setStatusMsg({ text: 'الرابط (slug) يجب أن يحتوي أحرفاً إنجليزية أو أرقاماً.', type: 'error' });
+        setIsSubmitting(false);
+        return;
+      }
 
       // Check slug uniqueness
       const slugQuery = query(collection(db, 'services'), where('slug', '==', targetSlug));
@@ -169,16 +182,23 @@ export default function AdminServicesPage() {
         slug: targetSlug,
         description: description.trim(),
         featured: featured,
-        updatedAt: Date.now(),
+        status,
+        updatedAt: serverTimestamp(),
       };
 
       if (!editId) {
-        servicePayload.createdAt = Date.now();
+        servicePayload.createdAt = serverTimestamp();
         await addDoc(collection(db, 'services'), servicePayload);
-        setStatusMsg({ text: 'تمت إضافة الخدمة بنجاح!', type: 'success' });
+        setStatusMsg({
+          text: status === 'published' ? 'تم نشر الخدمة بنجاح!' : 'تم حفظ المسودة بنجاح!',
+          type: 'success',
+        });
       } else {
         await updateDoc(doc(db, 'services', editId), servicePayload);
-        setStatusMsg({ text: 'تم تحديث الخدمة بنجاح!', type: 'success' });
+        setStatusMsg({
+          text: status === 'published' ? 'تم تحديث الخدمة ونشرها!' : 'تم حفظ المسودة!',
+          type: 'success',
+        });
       }
 
       handleCancelEdit();
@@ -288,6 +308,19 @@ export default function AdminServicesPage() {
               </label>
             </div>
 
+            <div className="form-group">
+              <label htmlFor="service-status">حالة النشر</label>
+              <select
+                id="service-status"
+                className="form-control"
+                value={status}
+                onChange={(e) => setStatus(e.target.value as 'draft' | 'published')}
+              >
+                <option value="draft">مسودة (غير ظاهرة للزوار)</option>
+                <option value="published">منشورة (ظاهرة للزوار ومحركات البحث)</option>
+              </select>
+            </div>
+
             <div className="form-actions" style={{ display: 'flex', gap: '10px', marginTop: '20px' }}>
               <button
                 type="submit"
@@ -295,7 +328,7 @@ export default function AdminServicesPage() {
                 id="submit-btn"
                 disabled={isSubmitting}
               >
-                {isSubmitting ? 'جاري الحفظ...' : editId ? 'حفظ التعديل' : 'إضافة'}
+                {isSubmitting ? 'جاري الحفظ...' : status === 'published' ? (editId ? 'تحديث ونشر' : 'نشر الخدمة') : 'حفظ المسودة'}
               </button>
 
               {editId && (

@@ -5,6 +5,7 @@ import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { PublicService, fetchDocBySlugOrId, robustDecode } from '@/lib/public-fetch';
+import { fetchPublishedDocs } from '@/lib/content';
 import HtmlContentRenderer from '@/components/HtmlContentRenderer';
 
 interface Props {
@@ -67,12 +68,10 @@ export default function ServiceDetailClient({ initialService, paramId }: Props) 
   useEffect(() => {
     async function loadRelated() {
       try {
-        const { collection, getDocs, limit, query } = await import('@/lib/firebase');
-        const snap = await getDocs(query(collection((await import('@/lib/firebase')).db, 'services'), limit(20)));
+        const docs = await fetchPublishedDocs<PublicService>('services');
         const items: PublicService[] = [];
-        snap.forEach((d) => {
-          const data = d.data();
-          const docId = d.id;
+        docs.forEach((data) => {
+          const docId = data.id;
           const docSlug = data.slug || '';
           if (docId !== service?.id && docSlug !== service?.slug && docSlug !== service?.id && docId !== service?.slug) {
             items.push({

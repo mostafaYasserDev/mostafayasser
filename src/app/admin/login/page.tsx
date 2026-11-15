@@ -6,10 +6,12 @@ import { useRouter } from 'next/navigation';
 import {
   auth,
   signInWithEmailAndPassword,
+  signOut,
   onAuthStateChanged,
   sendPasswordResetEmail,
 } from '@/lib/firebase';
 import { translateFirebaseError } from '@/lib/admin-utils';
+import { isAdminEmail } from '@/lib/admin-config';
 
 export default function AdminLoginPage() {
   const router = useRouter();
@@ -21,9 +23,40 @@ export default function AdminLoginPage() {
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (user) => {
-      if (user) {
-        router.push('/admin/dashboard');
+    const showDeniedMessage = () => {
+      setErrorMsg('هذا الحساب لا يملك صلاحية الوصول إلى لوحة التحكم.');
+    };
+
+    try {
+      if (sessionStorage.getItem('jidhe:admin-denied') === '1') {
+        sessionStorage.removeItem('jidhe:admin-denied');
+        showDeniedMessage();
+      }
+    } catch {
+      // Ignore storage failures.
+    }
+
+    window.addEventListener('jidhe:admin-denied', showDeniedMessage);
+    return () => window.removeEventListener('jidhe:admin-denied', showDeniedMessage);
+  }, []);
+
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+      if (!user) return;
+
+      try {
+        const tokenResult = await user.getIdTokenResult();
+        if (tokenResult.claims.admin === true || isAdminEmail(user.email)) {
+          router.push('/admin/dashboard');
+          return;
+        }
+
+        await signOut(auth);
+        setErrorMsg('هذا الحساب لا يملك صلاحية الوصول إلى لوحة التحكم.');
+      } catch (err) {
+        console.error('Login authorization check failed:', err);
+        await signOut(auth).catch(() => {});
+        setErrorMsg('تعذر التحقق من صلاحية الحساب. حاول مرة أخرى.');
       }
     });
     return () => unsubscribe();
@@ -36,7 +69,15 @@ export default function AdminLoginPage() {
     setLoading(true);
 
     try {
-      await signInWithEmailAndPassword(auth, email.trim(), password);
+      const credential = await signInWithEmailAndPassword(auth, email.trim(), password);
+      const tokenResult = await credential.user.getIdTokenResult();
+
+      if (tokenResult.claims.admin !== true && !isAdminEmail(credential.user.email)) {
+        await signOut(auth);
+        setErrorMsg('هذا الحساب لا يملك صلاحية الوصول إلى لوحة التحكم.');
+        return;
+      }
+
       router.push('/admin/dashboard');
     } catch (err: any) {
       console.error('Login error:', err);

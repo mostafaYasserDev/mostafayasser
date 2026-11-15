@@ -10,10 +10,17 @@ import {
   doc,
   getDoc,
   setDoc,
+  serverTimestamp,
   User,
 } from '@/lib/firebase';
-import { updateEmail, updatePassword } from 'firebase/auth';
+import {
+  EmailAuthProvider,
+  reauthenticateWithCredential,
+  updatePassword,
+  verifyBeforeUpdateEmail,
+} from 'firebase/auth';
 import { translateFirebaseError } from '@/lib/admin-utils';
+import { ALLOW_ADMIN_EMAIL_CHANGE } from '@/lib/admin-config';
 import AdminSidebar from '@/components/admin/AdminSidebar';
 
 export interface ExtraSocialLink {
@@ -89,6 +96,8 @@ export default function AdminSettingsPage() {
   // Account Settings State
   const [newEmail, setNewEmail] = useState('');
   const [newPassword, setNewPassword] = useState('');
+  const [emailCurrentPassword, setEmailCurrentPassword] = useState('');
+  const [passwordCurrentPassword, setPasswordCurrentPassword] = useState('');
   const [emailMsg, setEmailMsg] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
   const [passwordMsg, setPasswordMsg] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
 
@@ -164,15 +173,40 @@ export default function AdminSettingsPage() {
     loadSettings();
   }, [currentUser]);
 
+  const reauthenticate = async (currentPassword: string) => {
+    const user = auth.currentUser;
+    if (!user?.email) {
+      throw new Error('لا يوجد حساب مسجل الدخول.');
+    }
+    if (!currentPassword.trim()) {
+      throw new Error('أدخل كلمة المرور الحالية للمتابعة.');
+    }
+    const credential = EmailAuthProvider.credential(user.email, currentPassword);
+    await reauthenticateWithCredential(user, credential);
+  };
+
   // Handle Update Email
   const handleUpdateEmail = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!auth.currentUser || !newEmail.trim()) return;
 
+    if (!ALLOW_ADMIN_EMAIL_CHANGE) {
+      setEmailMsg({
+        text: 'تغيير بريد الدخول معطّل مؤقتًا لحماية الحساب. سيُتاح بعد الانتقال إلى Custom Claims.',
+        type: 'error',
+      });
+      return;
+    }
+
     try {
       setEmailMsg(null);
-      await updateEmail(auth.currentUser, newEmail.trim());
-      setEmailMsg({ text: 'تم تحديث البريد الإلكتروني بنجاح.', type: 'success' });
+      await reauthenticate(emailCurrentPassword);
+      await verifyBeforeUpdateEmail(auth.currentUser, newEmail.trim());
+      setEmailCurrentPassword('');
+      setEmailMsg({
+        text: 'تم إرسال رابط تحقق إلى البريد الجديد. لن يتغير بريد الدخول حتى تؤكد الرابط.',
+        type: 'success',
+      });
     } catch (err: any) {
       console.error(err);
       setEmailMsg({ text: translateFirebaseError(err), type: 'error' });
@@ -186,7 +220,9 @@ export default function AdminSettingsPage() {
 
     try {
       setPasswordMsg(null);
+      await reauthenticate(passwordCurrentPassword);
       await updatePassword(auth.currentUser, newPassword.trim());
+      setPasswordCurrentPassword('');
       setPasswordMsg({ text: 'تم تحديث كلمة المرور بنجاح.', type: 'success' });
       setNewPassword('');
     } catch (err: any) {
@@ -241,7 +277,7 @@ export default function AdminSettingsPage() {
         linkedinVisible,
         githubVisible,
         extraSocialLinks: extraSocials.filter((s) => s.name.trim() && s.url.trim()),
-        updatedAt: Date.now(),
+        updatedAt: serverTimestamp(),
       };
 
       await setDoc(doc(db, 'settings', 'contact'), payload, { merge: true });
@@ -292,7 +328,7 @@ export default function AdminSettingsPage() {
         aboutText: aboutText.trim(),
         cvData: cvData || null,
         aboutImage: aboutImage || null,
-        updatedAt: Date.now(),
+        updatedAt: serverTimestamp(),
       };
 
       await setDoc(doc(db, 'settings', 'general'), payload, { merge: true });
@@ -339,7 +375,16 @@ export default function AdminSettingsPage() {
             <h3>تغيير البريد الإلكتروني أو كلمة المرور</h3>
 
             {/* Email Form */}
-            <form id="email-form" onSubmit={handleUpdateEmail} style={{ marginBottom: '20px', borderBottom: '1px solid var(--admin-border)', paddingBottom: '20px' }}>
+            <form
+              id="email-form"
+              onSubmit={handleUpdateEmail}
+              style={{ marginBottom: '20px', borderBottom: '1px solid var(--admin-border)', paddingBottom: '20px' }}
+            >
+              {!ALLOW_ADMIN_EMAIL_CHANGE && (
+                <p className="hint" id="email-disabled-hint">
+                  تغيير بريد الدخول معطّل مؤقتًا لحماية الحساب (قواعد Firestore ما زالت مرتبطة بالبريد الحالي). سيُتاح بعد الانتقال إلى Custom Claims.
+                </p>
+              )}
               <div className="form-group">
                 <label htmlFor="new-email">البريد الإلكتروني الجديد</label>
                 <input
@@ -348,10 +393,24 @@ export default function AdminSettingsPage() {
                   className="form-control"
                   value={newEmail}
                   onChange={(e) => setNewEmail(e.target.value)}
+                  disabled={!ALLOW_ADMIN_EMAIL_CHANGE}
                   required
                 />
               </div>
-              <button type="submit" className="btn">
+              <div className="form-group">
+                <label htmlFor="email-current-password">كلمة المرور الحالية</label>
+                <input
+                  type="password"
+                  id="email-current-password"
+                  className="form-control"
+                  autoComplete="current-password"
+                  value={emailCurrentPassword}
+                  onChange={(e) => setEmailCurrentPassword(e.target.value)}
+                  disabled={!ALLOW_ADMIN_EMAIL_CHANGE}
+                  required={ALLOW_ADMIN_EMAIL_CHANGE}
+                />
+              </div>
+              <button type="submit" className="btn" disabled={!ALLOW_ADMIN_EMAIL_CHANGE}>
                 تحديث البريد
               </button>
               {emailMsg && (
@@ -364,11 +423,24 @@ export default function AdminSettingsPage() {
             {/* Password Form */}
             <form id="password-form" onSubmit={handleUpdatePassword}>
               <div className="form-group">
+                <label htmlFor="password-current-password">كلمة المرور الحالية</label>
+                <input
+                  type="password"
+                  id="password-current-password"
+                  className="form-control"
+                  autoComplete="current-password"
+                  value={passwordCurrentPassword}
+                  onChange={(e) => setPasswordCurrentPassword(e.target.value)}
+                  required
+                />
+              </div>
+              <div className="form-group">
                 <label htmlFor="new-password">كلمة المرور الجديدة</label>
                 <input
                   type="password"
                   id="new-password"
                   className="form-control"
+                  autoComplete="new-password"
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
                   required

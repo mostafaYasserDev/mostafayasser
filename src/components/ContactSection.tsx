@@ -3,8 +3,9 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { db, doc, getDoc, collection, addDoc } from '@/lib/firebase';
+import { db, doc, getDoc } from '@/lib/firebase';
 import { getCachedData, setCachedData } from '@/lib/public-cache';
+import TurnstileWidget, { TURNSTILE_SITE_KEY } from '@/components/TurnstileWidget';
 
 interface ContactInfoData {
   email?: string;
@@ -63,6 +64,8 @@ export default function ContactSection() {
   const [submitting, setSubmitting] = useState(false);
   const [isSubmitted, setIsSubmitted] = useState(false);
   const [status, setStatus] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [turnstileToken, setTurnstileToken] = useState('');
+  const [turnstileReset, setTurnstileReset] = useState(0);
 
   useEffect(() => {
     setMounted(true);
@@ -165,19 +168,37 @@ export default function ContactSection() {
       return;
     }
 
+    if (TURNSTILE_SITE_KEY && !turnstileToken) {
+      setStatus({ type: 'error', text: 'يرجى إكمال التحقق الأمني أولاً.' });
+      return;
+    }
+
     setSubmitting(true);
     setStatus(null);
 
     try {
-      await addDoc(collection(db, 'messages'), {
-        name: trimmedName,
-        email: trimmedEmail,
-        message: trimmedMessage,
-        date: new Date().toISOString(),
-        createdAt: Date.now(),
-        read: false,
-        source: 'contact-form',
+      const res = await fetch('/api/forms/messages', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: trimmedName,
+          email: trimmedEmail,
+          message: trimmedMessage,
+          website: hp,
+          turnstileToken,
+        }),
       });
+
+      const result = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setTurnstileToken('');
+        setTurnstileReset((value) => value + 1);
+        setStatus({
+          type: 'error',
+          text: result.error || 'حدث خطأ أثناء الإرسال. يرجى المحاولة لاحقاً.',
+        });
+        return;
+      }
 
       sessionStorage.setItem('jidhe_last_msg_sent', String(Date.now()));
       setName('');
@@ -187,6 +208,8 @@ export default function ContactSection() {
       setStatus(null);
     } catch (err) {
       console.error(err);
+      setTurnstileToken('');
+      setTurnstileReset((value) => value + 1);
       setStatus({
         type: 'error',
         text: 'حدث خطأ أثناء الإرسال. يرجى المحاولة لاحقاً.',
@@ -411,6 +434,12 @@ export default function ContactSection() {
                     required
                   />
                 </div>
+
+                <TurnstileWidget
+                  onVerify={setTurnstileToken}
+                  resetKey={turnstileReset}
+                  className="form-group"
+                />
 
                 <button
                   type="submit"
