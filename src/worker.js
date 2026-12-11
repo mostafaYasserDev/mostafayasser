@@ -970,7 +970,15 @@ const BASEET_BOTTOM_KEYBOARD = {
   ],
   resize_keyboard: true,
   is_persistent: true,
+  input_field_placeholder: 'ابعت نص أو Voice أو اختر من الأزرار...',
 };
+
+function escapeTelegramHtml(value) {
+  return String(value || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
 
 const ARTICLE_STYLE_PROMPT = `أنت "بسيط"، مساعد شخصي للمطور مصطفى ياسر (جذع).
 مهمتك تحويل كلام مصطفى (نص، منشور، أو تفريغ رسالة صوتية) إلى مسودة مقال جاهزة للنشر في مدونة موقعه، مع الحفاظ التام على أسلوبه الشخصي الصادق والدافئ.
@@ -1358,13 +1366,13 @@ function formatArticlePreviewMessage(draft) {
   return [
     `📰 <b>معاينة المقال من بسيط</b>`,
     ``,
-    `<b>العنوان:</b> ${draft.title}`,
-    `<b>الرابط (Slug):</b> <code>${draft.slug}</code>`,
+    `<b>العنوان:</b> ${escapeTelegramHtml(draft.title)}`,
+    `<b>الرابط (Slug):</b> <code>${escapeTelegramHtml(draft.slug)}</code>`,
     draft.coverImage ? `🖼️ <b>صورة الغلاف:</b> مرفقة` : null,
     ``,
-    `<b>الوصف المختصر:</b>\n${draft.shortDescription}`,
+    `<b>الوصف المختصر:</b>\n${escapeTelegramHtml(draft.shortDescription)}`,
     ``,
-    `<b>المحتوى:</b>\n${plain.slice(0, 700)}${plain.length > 700 ? '...' : ''}`,
+    `<b>المحتوى:</b>\n${escapeTelegramHtml(plain.slice(0, 700))}${plain.length > 700 ? '...' : ''}`,
     ``,
     `<i>لو حابب تعدّل أو ترفق صورة، اعمل Reply على الرسالة دي.</i>`,
   ]
@@ -1463,16 +1471,16 @@ function formatDraftPreviewMessage(draft) {
   const lines = [
     `🌸 <b>معاينة المشروع من بسيط</b>`,
     ``,
-    `<b>العنوان:</b> ${draft.title}`,
-    `<b>الرابط (Slug):</b> <code>${draft.slug}</code>`,
-    draft.technologies ? `<b>التقنيات:</b> ${draft.technologies}` : null,
+    `<b>العنوان:</b> ${escapeTelegramHtml(draft.title)}`,
+    `<b>الرابط (Slug):</b> <code>${escapeTelegramHtml(draft.slug)}</code>`,
+    draft.technologies ? `<b>التقنيات:</b> ${escapeTelegramHtml(draft.technologies)}` : null,
     ``,
-    `<b>وصف البطاقة:</b>\n${draft.shortDescription}`,
+    `<b>وصف البطاقة:</b>\n${escapeTelegramHtml(draft.shortDescription)}`,
     ``,
-    `<b>القصة / التفاصيل:</b>\n${plainStory.slice(0, 800)}${plainStory.length > 800 ? '...' : ''}`,
+    `<b>القصة / التفاصيل:</b>\n${escapeTelegramHtml(plainStory.slice(0, 800))}${plainStory.length > 800 ? '...' : ''}`,
     draft.mainImage ? `🖼️ <b>صورة الغلاف:</b> مرفقة` : null,
-    draft.demoLink ? `\n<b>المعاينة:</b> ${draft.demoLink}` : null,
-    draft.githubLink ? `<b>GitHub:</b> ${draft.githubLink}` : null,
+    draft.demoLink ? `\n<b>المعاينة:</b> ${escapeTelegramHtml(draft.demoLink)}` : null,
+    draft.githubLink ? `<b>GitHub:</b> ${escapeTelegramHtml(draft.githubLink)}` : null,
     ``,
     `<i>لو حابب تعدّل أو تضيف صورة، اعمل Reply على الرسالة دي.</i>`,
   ];
@@ -1503,7 +1511,7 @@ async function sendProjectsPage(env, chatId, offset = 0, editMessageId = null) {
     ``,
     ...slice.map(
       (p, i) =>
-        `${safeOffset + i + 1}. ${p.featured ? '⭐ ' : ''}<b>${p.title}</b>\n   <code>/${p.slug || p.id}</code>`
+        `${safeOffset + i + 1}. ${p.featured ? '⭐ ' : ''}<b>${escapeTelegramHtml(p.title)}</b>\n   <code>/${escapeTelegramHtml(p.slug || p.id)}</code>`
     ),
   ];
 
@@ -1594,10 +1602,10 @@ async function sendPendingReviews(env, chatId) {
       parse_mode: 'HTML',
       text: [
         `💬 <b>رأي عميل جديد</b>`,
-        `<b>العميل:</b> ${r.clientName || 'عميل'}`,
-        r.serviceName ? `<b>الخدمة:</b> ${r.serviceName}` : null,
+        `<b>العميل:</b> ${escapeTelegramHtml(r.clientName || 'عميل')}`,
+        r.serviceName ? `<b>الخدمة:</b> ${escapeTelegramHtml(r.serviceName)}` : null,
         ``,
-        `«${r.reviewText || ''}»`,
+        `«${escapeTelegramHtml(r.reviewText || '')}»`,
       ]
         .filter(Boolean)
         .join('\n'),
@@ -1666,10 +1674,10 @@ async function runGitHubRepoCheck(env, chatId, { manual = false } = {}) {
     const msg = [
       `🔔 <b>تذكير من بسيط: مستودع على GitHub غير مضاف للموقع</b>`,
       ``,
-      `📦 <b>${repo.name}</b>${repo.language ? ` (${repo.language})` : ''}`,
-      repo.description ? `📝 ${repo.description}` : null,
-      `🔗 ${repo.html_url}`,
-      repo.homepage ? `🌐 ${repo.homepage}` : null,
+      `📦 <b>${escapeTelegramHtml(repo.name)}</b>${repo.language ? ` (${escapeTelegramHtml(repo.language)})` : ''}`,
+      repo.description ? `📝 ${escapeTelegramHtml(repo.description)}` : null,
+      `🔗 ${escapeTelegramHtml(repo.html_url)}`,
+      repo.homepage ? `🌐 ${escapeTelegramHtml(repo.homepage)}` : null,
       ``,
       `تحب تضيفه؟ ابعتلي Voice أو سطرين عنه وهرتبه فوراً!`,
     ]
@@ -1744,7 +1752,7 @@ async function handleTelegramCallback(env, callbackQuery) {
       text: [
         `✅ <b>تم ${result.action === 'updated' ? 'تحديث' : 'نشر'} ${label} بنجاح!</b>`,
         ``,
-        `<b>${parsed.title}</b>`,
+        `<b>${escapeTelegramHtml(parsed.title)}</b>`,
         `🔗 ${siteUrl}/${pathSegment}/${result.slug}/`,
         deploy.triggered ? `🚀 تم إطلاق إعادة بناء الموقع تلقائياً.` : '',
       ]
@@ -1912,6 +1920,7 @@ async function handleTelegramWebhook(request, env) {
     const text = String(message.text || message.caption || '').trim();
 
     if (text === '/start' || text === '/help' || text === '/menu') {
+      await firestoreDeleteDoc(env, 'bot_drafts', `mode_${chatId}`).catch(() => {});
       await callTelegramApi(env, 'sendMessage', {
         chat_id: chatId,
         parse_mode: 'HTML',
@@ -1949,21 +1958,25 @@ async function handleTelegramWebhook(request, env) {
     }
 
     if (text === '/check_github' || text === '🔍 فحص GitHub') {
+      await firestoreDeleteDoc(env, 'bot_drafts', `mode_${chatId}`).catch(() => {});
       await runGitHubRepoCheck(env, chatId, { manual: true });
       return jsonResponse(200, { ok: true });
     }
 
     if (text === '/projects' || text === '📂 مشاريعي') {
+      await firestoreDeleteDoc(env, 'bot_drafts', `mode_${chatId}`).catch(() => {});
       await sendProjectsPage(env, chatId, 0);
       return jsonResponse(200, { ok: true });
     }
 
     if (text === '/stats' || text === '📊 إحصائيات الموقع') {
+      await firestoreDeleteDoc(env, 'bot_drafts', `mode_${chatId}`).catch(() => {});
       await sendSiteStats(env, chatId);
       return jsonResponse(200, { ok: true });
     }
 
     if (text === '/rebuild' || text === '🚀 إعادة بناء الموقع') {
+      await firestoreDeleteDoc(env, 'bot_drafts', `mode_${chatId}`).catch(() => {});
       const deploy = await triggerDeployHook(env);
       await callTelegramApi(env, 'sendMessage', {
         chat_id: chatId,

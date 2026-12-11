@@ -392,3 +392,29 @@ test('toggles featured status on project via callback_query', async () => {
   const patch = calls.find((c) => c.url.includes('/documents/projects/p1') && c.init.method === 'PATCH');
   assert.ok(patch);
 });
+
+test('escapes <, >, and & inside Telegram HTML messages', async () => {
+  reset();
+  firestoreDocs.projects = [
+    {
+      name: 'projects/demo-jidhe/databases/(default)/documents/projects/p-html',
+      fields: {
+        title: { stringValue: 'App <script> & UI' },
+        slug: { stringValue: 'app-ui' },
+        status: { stringValue: 'published' },
+      },
+    },
+  ];
+  const res = await worker.fetch(
+    new Request(`${SITE}/api/telegram-webhook`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Telegram-Bot-Api-Secret-Token': 'hook-secret' },
+      body: JSON.stringify({ message: { chat: { id: 1331044953 }, text: '📂 مشاريعي' } }),
+    }),
+    baseEnv,
+    {}
+  );
+  assert.equal(res.status, 200);
+  const tgMsg = JSON.parse(calls.find((c) => c.url.includes('/sendMessage')).init.body);
+  assert.match(tgMsg.text, /App &lt;script&gt; &amp; UI/);
+});
