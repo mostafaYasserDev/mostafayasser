@@ -1,0 +1,193 @@
+{
+  "archive": [
+    {
+      "id": "UVw1PXUt8FZErRJIRK8K",
+      "reason": "Duplicate of al-ribat-life-manager (VZ7C0HEIwLGqvsob1O0d)"
+    }
+  ],
+  "updates": [
+    {
+      "id": "xSALvy20FzwHSfHrd6JC",
+      "slug": "trunk-portfolio",
+      "title": "جذع — معرض أعمالي الشخصي",
+      "technologies": "Next.js, React, TypeScript, Firebase, Firestore, Cloudflare Workers",
+      "shortDescription": "منصة شخصية عربية مبنية بـ Next.js وCloudflare Workers لإدارة وعرض المشاريع والمقالات والخدمات وآراء العملاء.",
+      "fullDescription": "<p><strong>جذع</strong> هو موقعي الشخصي ومنصة عرض الأعمال والمقالات، مبني بمعمارية Static Export عبر <strong>Next.js</strong> و<strong>TypeScript</strong> مع استضافة على <strong>Cloudflare Workers</strong>.</p><p>يعتمد الموقع على <strong>Firestore</strong> لإدارة المقالات والمشاريع والخدمات وآراء العملاء عبر لوحة تحكم متكاملة، مع حماية النماذج بـ <strong>Cloudflare Turnstile</strong> وتنقية المحتوى عبر <strong>DOMPurify</strong>.</p>",
+      "demoLink": "https://mostafayasser.online/",
+      "githubLink": "https://github.com/mostafaYasserDev/mostafayasser",
+      "featured": false
+    },
+    {
+      "id": "VZ7C0HEIwLGqvsob1O0d",
+      "slug": "al-ribat-life-manager",
+      "title": "الرباط — إدارة الحياة حول الصلوات",
+      "technologies": "Flutter, Dart, Tauri, TypeScript, Firebase, Local Storage",
+      "shortDescription": "منظومة متكاملة على الجوال وسطح المكتب تنظم المهام والعادات وجلسات التركيز حول أوقات الصلوات الخمس.",
+      "fullDescription": "<p><strong>الرباط</strong> ليس مجرد تطبيق مهام تقليدي، بل نظام لإعادة هيكلة اليوم ليكون متمركزاً حول أوقات الصلوات الخمس، متوفر على الهواتف بـ <strong>Flutter</strong> وعلى سطح المكتب عبر <strong>Al-Ribat Desktop (Tauri + React)</strong>.</p><p>يتضمن تتبع العادات، جلسات التركيز، تقسيم اليوم إلى فترات بين الصلوات، ومزامنة مرنة مع تخزين محلي سريع.</p>",
+      "demoLink": "https://al-ribat.pages.dev",
+      "githubLink": "https://github.com/mostafaYasserDev/Al-Ribat",
+      "featured": true
+    },
+    {
+      "id": "Vo9z2y2D0ssoOb903WX5",
+      "slug": "mecca-recruitment-platform",
+      "demoLink": "https://mecca-rec.com"
+    },
+    {
+      "id": "VSjMX2lmrwuen2xN5JHi",
+      "slug": "dentest-clinic-saas",
+      "title": "وتين (Dentest) — إدارة عيادات طب الأسنان",
+      "technologies": "Next.js, TypeScript, Firebase, Firestore, Tailwind CSS",
+      "shortDescription": "منظومة سحابية ذكية لإدارة عيادات ومراكز طب الأسنان، تجمع الحجوزات والملفات الطبية والتسويق وإعدادات العيادة.",
+      "fullDescription": "<p><strong>نظام وتين (Wateen Dental OS)</strong> هو منظومة SaaS سحابية متكاملة لأطباء ومراكز طب وجراحة الفم والأسنان في الوطن العربي.</p><p>يوفر النظام إدارة المواعيد والحجوزات، ملفات المرضى، الخطط العلاجية، والتكامل الفوري عبر <strong>Firebase &amp; Firestore</strong> بواجهة عربية حديثة.</p>",
+      "demoLink": "https://www.wateensystem.online/"
+    },
+    {
+      "id": "DnjeCuGo5AjxH5J0AE8x",
+      "slug": "afras-content-dashboard",
+      "githubLink": "https://github.com/mostafaYasserDev/Afras"
+    }
+  ],
+  "creates": [
+    {
+      "slug": "stay-awake",
+      "title": "ابقَ مستيقظاً (Stay Awake) — منع السكون وإدارة الطاقة",
+      "technologies": "JavaScript, GNOME Shell, systemd-logind, Windows, macOS",
+      "shortDescription": "إضافة GNOME Shell وأداة متعددة الأنظمة تمنع دخول الجهاز في وضع السكون مع خيارات ذكية للتحكم في الشاشة.",
+      "fullDescription": "<p><strong>ابقَ مستيقظاً (Stay Awake)</strong> أداة لإبقاء الجهاز نشطاً ومنع <code>sleep</code> و<code>suspend</code> و<code>hibernate</code> أثناء العمل والمهام الطويلة، مع دعم <strong>Ubuntu / GNOME Shell</strong> ونسخ مخصصة لـ <strong>Windows</strong> و<strong>macOS</strong>.</p><p>توفر تكاملاً مباشراً مع <strong>GNOME Quick Settings</strong> عبر <code>systemd-logind</code> inhibitors، مع خيار إطفاء الشاشة لتوفير الطاقة أو إبقائها مضاءة، ودعم كامل للغة العربية والإنجليزية.</p>",
+      "demoLink": "https://github.com/mostafaYasserDev/stay-awake",
+      "githubLink": "https://github.com/mostafaYasserDev/stay-awake",
+      "featured": false
+    },
+    {
+      "slug": "almoaledrashdan-bot",
+      "title": "بوت تليجرام الشخصي الذكي (OpenCode × Telegram)",
+      "technologies": "TypeScript, Bun, grammY, SQLite",
+      "shortDescription": "بوت تليجرام شخصي ذكي مبني بـ Bun وTypeScript وgrammY مع قاعدة بيانات SQLite لإدارة المهام والتفاعل الذكي.",
+      "fullDescription": "<p><strong>بوت تليجرام الشخصي الذكي</strong> مبني بـ <strong>Bun</strong> و<strong>TypeScript</strong> وإطار <strong>grammY</strong> مع تخزين محلي سريع عبر <strong>SQLite</strong>.</p><p>يمنح البوت شخصية مخصصة قابلة للتعديل ويتكامل مع بيئة العمل لتنفيذ الأوامر والمهام البرمجية واليومية مباشرة عبر تليجرام.</p>",
+      "demoLink": "",
+      "githubLink": "https://github.com/mostafaYasserDev/almoaledrashdan_bot",
+      "featured": false
+    },
+    {
+      "slug": "al-ribat-desktop",
+      "title": "الرباط لسطح المكتب (Al-Ribat Desktop)",
+      "technologies": "Tauri, React, TypeScript, Vite",
+      "shortDescription": "تطبيق سطح مكتب خفيف وسريع لإدارة المهام والتركيز حول أوقات الصلوات، مبني بـ Tauri وReact.",
+      "fullDescription": "<p><strong>Al-Ribat Desktop</strong> هو الإصدار المكتبي المرافق لتطبيق الرباط، مبني باستخدام <strong>Tauri 2</strong> و<strong>React</strong> و<strong>TypeScript</strong> ليعمل بأداء عالٍ واستهلاك منخفض للموارد.</p><p>يدعم اختصارات لوحة المفاتيح العامة، تتبع فترات الصلاة، وجلسات التركيز مباشرة من سطح المكتب.</p>",
+      "demoLink": "https://al-ribat.pages.dev",
+      "githubLink": "https://github.com/mostafaYasserDev/Al-Ribat-Desktop",
+      "featured": false
+    },
+    {
+      "slug": "openwatch-companion",
+      "title": "رفيق الساعة الذكية (OpenWatch Companion)",
+      "technologies": "Kotlin, Android, Bluetooth LE",
+      "shortDescription": "تطبيق أندرويد مفتوح المصدر وبديل مستقر للتطبيق الرسمي لساعات Haylou Smart Watch 2 (LS02) وAUKEY LS02.",
+      "fullDescription": "<p><strong>OpenWatch Companion</strong> هو تطبيق أندرويد متكامل ومفتوح المصدر مطوّر بلغة <strong>Kotlin</strong> ليكون بديلاً عصرياً ومستقراً للتطبيق الرسمي لساعات <strong>Haylou LS02</strong> و<strong>AUKEY LS02</strong>.</p><p>يعالج مشاكل انقطاع الاتصال عبر Bluetooth LE ويوفر مزامنة الإشعارات والبيانات الصحية بواجهة نظيفة وموثوقة.</p>",
+      "demoLink": "",
+      "githubLink": "https://github.com/mostafaYasserDev/OpenWatch-Companion-",
+      "featured": false
+    },
+    {
+      "slug": "stories-prophets",
+      "title": "منصة قصص الأنبياء وسيرة الرسول ﷺ",
+      "technologies": "Next.js, React, TypeScript, Cloudflare Pages",
+      "shortDescription": "منصة إسلامية تفاعلية لعرض قصص الأنبياء والسيرة النبوية بأسلوب عصري وواجهة عربية مريحة للقراءة.",
+      "fullDescription": "<p><strong>منصة قصص الأنبياء وسيرة الرسول ﷺ</strong> مشروع ويب عربي مبني بأحدث تقنيات <strong>Next.js 16</strong> و<strong>React 19</strong> و<strong>TypeScript</strong> ومستضاف على <strong>Cloudflare Pages</strong>.</p><p>صُممت المنصة لتقديم المحتوى القصصي والسيرة النبوية بتجربة قراءة هادئة وسريعة الاستجابة ومناسبة لجميع الأجهزة.</p>",
+      "demoLink": "https://storiesprophets.pages.dev/",
+      "githubLink": "https://github.com/mostafaYasserDev/Stories.Prophets",
+      "featured": false
+    },
+    {
+      "slug": "sonah-launcher",
+      "title": "مُشغل سُنة (Sonah) — لانشر أندرويد للإنتاجية",
+      "technologies": "Flutter, Dart, Android",
+      "shortDescription": "مشغل تطبيقات أندرويد يهدف لتقليل التشتت عبر البحث السريع وإخفاء التطبيقات وإدارة المهام اليومية ذات الأولوية.",
+      "fullDescription": "<p><strong>مُشغل سُنة (Sonah)</strong> لانشر أندرويد مطوّر بـ <strong>Flutter</strong> يركز على الهدوء والإنتاجية وتقليل إدمان الهاتف.</p><p>يوفر بحثاً ذكياً في التطبيقات وجهات الاتصال، إخفاء التطبيقات المشتتة، وقائمة مهام يومية محدودة لترتيب الأولويات.</p>",
+      "demoLink": "",
+      "githubLink": "https://github.com/mostafaYasserDev/Sonah",
+      "featured": false
+    },
+    {
+      "slug": "cipher-chat",
+      "title": "Cipher Chat — تطبيق مراسلة مشفّرة",
+      "technologies": "Flutter, Dart, Encryption",
+      "shortDescription": "تطبيق Flutter يركز على التشفير وحماية خصوصية المحادثات والبيانات المتبادلة.",
+      "fullDescription": "<p><strong>Cipher Chat</strong> تطبيق مطوّر باستخدام <strong>Flutter</strong> و<strong>Dart</strong> لتطبيق مفاهيم التشفير وحماية خصوصية الرسائل على الهواتف الذكية.</p>",
+      "demoLink": "",
+      "githubLink": "https://github.com/mostafaYasserDev/encryption",
+      "featured": false
+    },
+    {
+      "slug": "try-handwriting",
+      "title": "تجربة الكتابة اليدوية التفاعلية",
+      "technologies": "HTML, CSS, JavaScript, Vercel",
+      "shortDescription": "تطبيق ويب خفيف لتجربة محاكاة الكتابة اليدوية وتنسيق النصوص مباشرة عبر المتصفح.",
+      "fullDescription": "<p>تطبيق ويب تفاعلي مبني بـ <strong>HTML</strong> و<strong>CSS</strong> و<strong>JavaScript</strong> لتجربة أنماط الكتابة اليدوية ومعاينتها مباشرة في المتصفح.</p>",
+      "demoLink": "https://try-handwireting.vercel.app",
+      "githubLink": "https://github.com/mostafaYasserDev/try-handwireting",
+      "featured": false
+    },
+    {
+      "slug": "gammol-draw",
+      "title": "Gammol Draw — تصميم وتحريك شخصية جمل",
+      "technologies": "Flutter, Rive, VectorCraft, Dart, iOS Cupertino",
+      "shortDescription": "تصميم وتحريك شخصية جمل ثنائية الأبعاد باستخدام VectorCraft وRive ودمجها داخل تطبيق Flutter تفاعلي.",
+      "fullDescription": "<p>مشروع تصميم وتحريك شخصية <strong>جمل (Gammol)</strong> ثنائية الأبعاد باستخدام <strong>VectorCraft</strong> و<strong>Rive</strong> (<code>CamelStateMachine</code>)، ودمجها داخل تطبيق <strong>Flutter</strong> تفاعلي بواجهة مستوحاة من Telegram وiOS Cupertino.</p>",
+      "demoLink": "",
+      "githubLink": "",
+      "featured": false
+    },
+    {
+      "slug": "balady-services-platform",
+      "title": "منصة خدمات بلدي للشهادات الصحية",
+      "technologies": "Next.js, TypeScript, Google Gemini AI, OCR",
+      "shortDescription": "منصة متكاملة لإصدار وإدارة والتحقق الفوري من الشهادات الصحية بدعم الذكاء الاصطناعي لاستخراج البيانات.",
+      "fullDescription": "<p><strong>منصة خدمات بلدي</strong> نظام ويب متكامل لإصدار وطباعة وإدارة والتحقق الفوري من الشهادات الصحية المعتمدة لمختلف الأمانات والبلديات.</p><p>تعتمد المنصة على <strong>Google Gemini AI OCR</strong> لقراءة بيانات الهوية والفحوصات الطبية تلقائياً مع دعم معالجة الصور واكتشاف الوجه.</p>",
+      "demoLink": "",
+      "githubLink": "",
+      "featured": false
+    },
+    {
+      "slug": "sla7ly-home-services",
+      "title": "صلحلي (sla7ly.com) — منصة الخدمات المنزلية والصيانة",
+      "technologies": "Next.js, TypeScript, Capacitor, Android, iOS",
+      "shortDescription": "منصة رقمية وتطبيق جوال لحجز وإدارة خدمات الصيانة المنزلية بتدفق طلب تفاعلي من 4 خطوات.",
+      "fullDescription": "<p><strong>صلحلي (sla7ly.com)</strong> منصة متكاملة لحجز خدمات الصيانة والخدمات المنزلية، مبنية بـ <strong>Next.js</strong> و<strong>TypeScript</strong> ومعبأة كتطبيقات جوال لـ <strong>Android</strong> و<strong>iOS</strong> عبر <strong>Capacitor</strong>.</p><p>توفر تجربة طلب سلسة من 4 خطوات تشمل اختيار الخدمة والتخصص وتحديد الموقع الجغرافي وإصدار كود طلب مرجعي مع متابعة فورية عبر WhatsApp.</p>",
+      "demoLink": "",
+      "githubLink": "",
+      "featured": false
+    },
+    {
+      "slug": "withyou-app",
+      "title": "تطبيق WithYou — منصة ويب وتطبيق أندرويد",
+      "technologies": "Next.js, React, TypeScript, Firebase, Capacitor Android",
+      "shortDescription": "تطبيق ويب وأندرويد مبني بـ Next.js 16 وFirebase وCapacitor لتقديم تجربة متزامنة وسريعة الاستجابة.",
+      "fullDescription": "<p><strong>WithYou</strong> تطبيق ويب وتطبيق أندرويد مبني باستخدام <strong>Next.js 16</strong> و<strong>React 19</strong> و<strong>Firebase</strong>، مع تغليف أصلي لنظام أندرويد عبر <strong>Capacitor</strong>.</p>",
+      "demoLink": "https://withyou-navy.vercel.app",
+      "githubLink": "",
+      "featured": false
+    },
+    {
+      "slug": "hasabati-store-management",
+      "title": "حساباتي (Hasabati) — إدارة المتاجر والمبيعات",
+      "technologies": "React, TypeScript, Supabase, Vite",
+      "shortDescription": "تطبيق عربي لإدارة المتاجر والمبيعات والمخزون مبني بـ React وTypeScript مع Supabase.",
+      "fullDescription": "<p><strong>حساباتي</strong> نظام عربي بالكامل (RTL) لإدارة المتاجر والمبيعات، مبني بـ <strong>React</strong> و<strong>TypeScript</strong> و<strong>Supabase</strong> ومهيأ للعمل بسلاسة على المتصفح والجوال.</p>",
+      "demoLink": "https://mangestore-black.vercel.app",
+      "githubLink": "",
+      "featured": false
+    },
+    {
+      "slug": "learn-turkish-web",
+      "title": "منصة تعلم اللغة التركية",
+      "technologies": "HTML, CSS, JavaScript, Vercel",
+      "shortDescription": "تطبيق ويب تعليمي مبسط لتعلم أساسيات ومفردات اللغة التركية عبر المتصفح.",
+      "fullDescription": "<p>منصة ويب خفيفة مبنية بـ <strong>HTML</strong> و<strong>CSS</strong> و<strong>JavaScript</strong> لتسهيل تعلم اللغة التركية وتنظيم المحتوى التعليمي عبر المتصفح.</p>",
+      "demoLink": "https://learnturky.vercel.app",
+      "githubLink": "",
+      "featured": false
+    }
+  ]
+}
