@@ -140,16 +140,6 @@
       "featured": false
     },
     {
-      "slug": "balady-services-platform",
-      "title": "منصة خدمات بلدي للشهادات الصحية",
-      "technologies": "Next.js, TypeScript, Google Gemini AI, OCR",
-      "shortDescription": "منصة متكاملة لإصدار وإدارة والتحقق الفوري من الشهادات الصحية بدعم الذكاء الاصطناعي لاستخراج البيانات.",
-      "fullDescription": "<p><strong>منصة خدمات بلدي</strong> نظام ويب متكامل لإصدار وطباعة وإدارة والتحقق الفوري من الشهادات الصحية المعتمدة لمختلف الأمانات والبلديات.</p><p>تعتمد المنصة على <strong>Google Gemini AI OCR</strong> لقراءة بيانات الهوية والفحوصات الطبية تلقائياً مع دعم معالجة الصور واكتشاف الوجه.</p>",
-      "demoLink": "",
-      "githubLink": "",
-      "featured": false
-    },
-    {
       "slug": "sla7ly-home-services",
       "title": "صلحلي (sla7ly.com) — منصة الخدمات المنزلية والصيانة",
       "technologies": "Next.js, TypeScript, Capacitor, Android, iOS",
