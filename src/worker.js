@@ -76,11 +76,17 @@ function jsonResponse(status, payload) {
 }
 
 function pemToArrayBuffer(pem) {
-  const normalized = String(pem || '').replace(/\\n/g, '\n');
-  const body = normalized
-    .replace(/-----BEGIN PRIVATE KEY-----/g, '')
-    .replace(/-----END PRIVATE KEY-----/g, '')
-    .replace(/\s+/g, '');
+  let normalized = String(pem || '').trim();
+  if ((normalized.startsWith('"') && normalized.endsWith('"')) || (normalized.startsWith("'") && normalized.endsWith("'"))) {
+    normalized = normalized.slice(1, -1);
+  }
+  normalized = normalized.replace(/\\n/g, '\n');
+  const match = normalized.match(/-----BEGIN PRIVATE KEY-----([\s\S]*?)-----END PRIVATE KEY-----/);
+  const rawBody = match ? match[1] : normalized;
+  const body = rawBody.replace(/\s+/g, '');
+  if (!body) {
+    throw new Error('FIREBASE_PRIVATE_KEY فارغ أو غير صالح.');
+  }
   const binary = atob(body);
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i += 1) {
@@ -106,10 +112,21 @@ async function getFirestoreAccessToken(env) {
     return cachedAccessToken.token;
   }
 
+  let clientEmail = env.FIREBASE_CLIENT_EMAIL;
+  let privateKey = env.FIREBASE_PRIVATE_KEY;
+  if ((!clientEmail || !privateKey) && env.FIREBASE_SERVICE_ACCOUNT) {
+    const sa = JSON.parse(env.FIREBASE_SERVICE_ACCOUNT);
+    clientEmail = sa.client_email;
+    privateKey = sa.private_key;
+  }
+  if (!clientEmail || !privateKey) {
+    throw new Error('مفاتيح Firebase (FIREBASE_CLIENT_EMAIL / FIREBASE_PRIVATE_KEY) غير مضبوطة في Cloudflare Worker.');
+  }
+
   const header = base64Url(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
   const payload = base64Url(
     JSON.stringify({
-      iss: env.FIREBASE_CLIENT_EMAIL,
+      iss: clientEmail,
       scope: 'https://www.googleapis.com/auth/datastore',
       aud: 'https://oauth2.googleapis.com/token',
       iat: now,
@@ -120,7 +137,7 @@ async function getFirestoreAccessToken(env) {
 
   const key = await crypto.subtle.importKey(
     'pkcs8',
-    pemToArrayBuffer(env.FIREBASE_PRIVATE_KEY),
+    pemToArrayBuffer(privateKey),
     { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
     false,
     ['sign']
@@ -1583,11 +1600,11 @@ async function sendProjectsPage(env, chatId, offset = 0, editMessageId = null) {
 
 async function sendSiteStats(env, chatId) {
   const [projects, articles, services, messages, reviews] = await Promise.all([
-    firestoreListDocs(env, 'projects', 200).catch(() => []),
-    firestoreListDocs(env, 'articles', 200).catch(() => []),
-    firestoreListDocs(env, 'services', 200).catch(() => []),
-    firestoreListDocs(env, 'messages', 200).catch(() => []),
-    firestoreListDocs(env, 'reviews', 200).catch(() => []),
+    firestoreListDocs(env, 'projects', 200),
+    firestoreListDocs(env, 'articles', 200),
+    firestoreListDocs(env, 'services', 200),
+    firestoreListDocs(env, 'messages', 200),
+    firestoreListDocs(env, 'reviews', 200),
   ]);
 
   const pubProjects = projects.filter((p) => !p.status || p.status === 'published');
@@ -1620,7 +1637,7 @@ async function sendSiteStats(env, chatId) {
 }
 
 async function sendPendingReviews(env, chatId) {
-  const reviews = await firestoreListDocs(env, 'reviews', 200).catch(() => []);
+  const reviews = await firestoreListDocs(env, 'reviews', 200);
   const pending = reviews.filter((r) => r.visible === false).slice(0, 5);
   if (pending.length === 0) {
     await callTelegramApi(env, 'sendMessage', {
@@ -1787,7 +1804,7 @@ async function sendServicesPage(env, chatId, offset = 0, editMessageId = null) {
 }
 
 async function sendMessagesPage(env, chatId, onlyUnread = true) {
-  const all = await firestoreListDocs(env, 'messages', 200).catch(() => []);
+  const all = await firestoreListDocs(env, 'messages', 200);
   const filtered = all
     .filter((m) => (onlyUnread ? m.read === false : true))
     .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))
@@ -1824,7 +1841,7 @@ async function sendMessagesPage(env, chatId, onlyUnread = true) {
 }
 
 async function sendDonationsList(env, chatId) {
-  const all = await firestoreListDocs(env, 'donations', 100).catch(() => []);
+  const all = await firestoreListDocs(env, 'donations', 100);
   if (all.length === 0) {
     await callTelegramApi(env, 'sendMessage', {
       chat_id: chatId,
@@ -1862,7 +1879,7 @@ async function sendDonationsList(env, chatId) {
 }
 
 async function sendDonationSuggestions(env, chatId) {
-  const all = await firestoreListDocs(env, 'donation_suggestions', 50).catch(() => []);
+  const all = await firestoreListDocs(env, 'donation_suggestions', 50);
   if (all.length === 0) {
     await callTelegramApi(env, 'sendMessage', { chat_id: chatId, text: '💡 لا توجد اقتراحات دعم من الزوار حالياً.' });
     return;

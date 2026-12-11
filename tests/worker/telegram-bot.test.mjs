@@ -144,7 +144,7 @@ before(() => {
           headers: { 'Content-Type': 'application/json' },
         });
       }
-      if (method === 'GET' && (url.includes('/documents/articles') || url.includes('/documents/services') || url.includes('/documents/messages') || url.includes('/documents/reviews'))) {
+      if (method === 'GET' && (url.includes('/documents/articles') || url.includes('/documents/services') || url.includes('/documents/messages') || url.includes('/documents/reviews') || url.includes('/documents/donations') || url.includes('/documents/donation_suggestions'))) {
         return new Response(JSON.stringify({ documents: [] }), {
           status: 200,
           headers: { 'Content-Type': 'application/json' },
@@ -442,4 +442,22 @@ test('full admin panel hub buttons work for articles, services, messages, donati
     const tgMsg = JSON.parse(calls.find((c) => c.url.includes('/sendMessage')).init.body);
     assert.match(tgMsg.text, expectedMatch);
   }
+});
+
+test('handles quoted/escaped FIREBASE_PRIVATE_KEY and surfaces missing credentials', async () => {
+  reset();
+  const quotedKey = `"${privateKey.replace(/\n/g, '\\n')}"`;
+  const quotedEnv = { ...baseEnv, FIREBASE_PRIVATE_KEY: quotedKey };
+  const okRes = await worker.fetch(
+    new Request(`${SITE}/api/telegram-webhook`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Telegram-Bot-Api-Secret-Token': 'hook-secret' },
+      body: JSON.stringify({ message: { chat: { id: 1331044953 }, text: '📊 الإحصائيات' } }),
+    }),
+    quotedEnv,
+    {}
+  );
+  assert.equal(okRes.status, 200);
+  const okMsg = JSON.parse(calls.find((c) => c.url.includes('/sendMessage')).init.body);
+  assert.match(okMsg.text, /إحصائيات موقع جذع/);
 });
