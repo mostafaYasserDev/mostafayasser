@@ -107,6 +107,9 @@ before(() => {
 
     if (url.includes('firestore.googleapis.com')) {
       const method = (init.method || 'GET').toUpperCase();
+      if (method === 'GET' && url.includes('/documents/bot_drafts/mode_')) {
+        return new Response(JSON.stringify({ error: { code: 404 } }), { status: 404 });
+      }
       if (method === 'GET' && url.includes('/documents/bot_drafts/draft-1')) {
         return new Response(
           JSON.stringify({
@@ -129,8 +132,20 @@ before(() => {
           { status: 200, headers: { 'Content-Type': 'application/json' } }
         );
       }
+      if (method === 'GET' && url.includes('/documents/projects/p1')) {
+        return new Response(JSON.stringify(firestoreDocs.projects[0]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
       if (method === 'GET' && url.includes('/documents/projects')) {
         return new Response(JSON.stringify({ documents: firestoreDocs.projects }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (method === 'GET' && (url.includes('/documents/articles') || url.includes('/documents/services') || url.includes('/documents/messages') || url.includes('/documents/reviews'))) {
+        return new Response(JSON.stringify({ documents: [] }), {
           status: 200,
           headers: { 'Content-Type': 'application/json' },
         });
@@ -305,4 +320,75 @@ test('scheduled cron checks GitHub and sends reminder only for unadded repos', a
   const payload = JSON.parse(tgSends[0].init.body);
   assert.match(payload.text, /brand-new-tool/);
   assert.doesNotMatch(payload.text, /existing-repo/);
+});
+
+test('/start sends persistent bottom ReplyKeyboardMarkup', async () => {
+  reset();
+  const res = await worker.fetch(
+    new Request(`${SITE}/api/telegram-webhook`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Telegram-Bot-Api-Secret-Token': 'hook-secret' },
+      body: JSON.stringify({ message: { chat: { id: 1331044953 }, text: '/start' } }),
+    }),
+    baseEnv,
+    {}
+  );
+  assert.equal(res.status, 200);
+  const tgSend = calls.find((c) => c.url.includes('/sendMessage'));
+  assert.ok(tgSend);
+  const body = JSON.parse(tgSend.init.body);
+  assert.ok(Array.isArray(body.reply_markup?.keyboard));
+  assert.equal(body.reply_markup.is_persistent, true);
+  assert.equal(body.reply_markup.resize_keyboard, true);
+});
+
+test('bottom menu stats and rebuild buttons work cleanly', async () => {
+  reset();
+  const statsRes = await worker.fetch(
+    new Request(`${SITE}/api/telegram-webhook`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Telegram-Bot-Api-Secret-Token': 'hook-secret' },
+      body: JSON.stringify({ message: { chat: { id: 1331044953 }, text: '📊 إحصائيات الموقع' } }),
+    }),
+    baseEnv,
+    {}
+  );
+  assert.equal(statsRes.status, 200);
+  const statsMsg = JSON.parse(calls.find((c) => c.url.includes('/sendMessage')).init.body);
+  assert.match(statsMsg.text, /إحصائيات موقع جذع/);
+
+  reset();
+  const rebuildRes = await worker.fetch(
+    new Request(`${SITE}/api/telegram-webhook`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Telegram-Bot-Api-Secret-Token': 'hook-secret' },
+      body: JSON.stringify({ message: { chat: { id: 1331044953 }, text: '🚀 إعادة بناء الموقع' } }),
+    }),
+    baseEnv,
+    {}
+  );
+  assert.equal(rebuildRes.status, 200);
+  assert.ok(calls.some((c) => c.url.includes('deploy_hooks/test') && c.init.method === 'POST'));
+});
+
+test('toggles featured status on project via callback_query', async () => {
+  reset();
+  const res = await worker.fetch(
+    new Request(`${SITE}/api/telegram-webhook`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Telegram-Bot-Api-Secret-Token': 'hook-secret' },
+      body: JSON.stringify({
+        callback_query: {
+          id: 'cb-2',
+          data: 'toggle_featured:p1',
+          message: { message_id: 777, chat: { id: 1331044953 } },
+        },
+      }),
+    }),
+    baseEnv,
+    {}
+  );
+  assert.equal(res.status, 200);
+  const patch = calls.find((c) => c.url.includes('/documents/projects/p1') && c.init.method === 'PATCH');
+  assert.ok(patch);
 });

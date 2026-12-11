@@ -959,7 +959,29 @@ async function serveNotFound(env, request) {
 
 const BOT_TIMEOUT_MS = 18000;
 const MAX_VOICE_BYTES = 4 * 1024 * 1024;
+const MAX_PHOTO_BYTES = 650 * 1024;
 const GITHUB_USERNAME = 'mostafaYasserDev';
+
+const BASEET_BOTTOM_KEYBOARD = {
+  keyboard: [
+    [{ text: '➕ مشروع جديد' }, { text: '🔍 فحص GitHub' }],
+    [{ text: '📂 مشاريعي' }, { text: '📰 مقال جديد' }],
+    [{ text: '📊 إحصائيات الموقع' }, { text: '🚀 إعادة بناء الموقع' }],
+  ],
+  resize_keyboard: true,
+  is_persistent: true,
+};
+
+const ARTICLE_STYLE_PROMPT = `أنت "بسيط"، مساعد شخصي للمطور مصطفى ياسر (جذع).
+مهمتك تحويل كلام مصطفى (نص، منشور، أو تفريغ رسالة صوتية) إلى مسودة مقال جاهزة للنشر في مدونة موقعه، مع الحفاظ التام على أسلوبه الشخصي الصادق والدافئ.
+
+أعد JSON فقط (بدون Markdown أو \`\`\`) بالبنية التالية:
+{
+  "title": "عنوان جذاب وواضح للمقال",
+  "slug": "english-kebab-case-slug",
+  "shortDescription": "ملخص قصير من جملة أو جملتين بدون وسوم HTML",
+  "content": "<p>محتوى المقال منسقاً بفقرات وعناوين فرعية مناسبة بأسلوب مصطفى.</p>"
+}`;
 
 const PROJECT_STYLE_PROMPT = `أنت "بسيط"، مساعد شخصي للمطور مصطفى ياسر (جذع).
 مهمتك تحويل كلام مصطفى (نص، منشور من قناته @mostafaYasserDev، أو تفريغ رسالة صوتية) إلى بيانات مشروع جاهزة للنشر في موقعه الشخصي، مع الحفاظ التام على أسلوبه الشخصي وطابعه الدافئ الصادق بدون مبالغة تسويقية أو كليشيهات.
@@ -1127,9 +1149,12 @@ async function upsertProjectInFirestore(env, projectData) {
     featured: Boolean(projectData.featured),
     status: 'published',
   };
+  if (projectData.mainImage) {
+    payload.mainImage = String(projectData.mainImage);
+  }
 
   const existing = await firestoreListDocs(env, 'projects', 200);
-  const match = existing.find((item) => item.slug === slug);
+  const match = existing.find((item) => item.slug === slug || (projectData.id && item.id === projectData.id));
   if (match) {
     await firestorePatchDoc(env, 'projects', match.id, payload);
     return { id: match.id, slug, action: 'updated' };
@@ -1137,6 +1162,73 @@ async function upsertProjectInFirestore(env, projectData) {
 
   const id = await firestoreCreateDoc(env, 'projects', payload);
   return { id, slug, action: 'created' };
+}
+
+async function upsertArticleInFirestore(env, articleData) {
+  const slug = sanitizeBotSlug(articleData.slug || articleData.title);
+  if (!slug) throw new Error('Missing valid article slug.');
+
+  const today = new Date().toISOString().slice(0, 10);
+  const payload = {
+    title: String(articleData.title || '').trim(),
+    slug,
+    shortDescription: String(articleData.shortDescription || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim(),
+    content: String(articleData.content || '').trim(),
+    publishDate: String(articleData.publishDate || today),
+    author: 'مصطفى ياسر',
+    status: 'published',
+  };
+  if (articleData.coverImage) {
+    payload.coverImage = String(articleData.coverImage);
+  }
+
+  const existing = await firestoreListDocs(env, 'articles', 200);
+  const match = existing.find((item) => item.slug === slug);
+  if (match) {
+    await firestorePatchDoc(env, 'articles', match.id, payload);
+    return { id: match.id, slug, action: 'updated' };
+  }
+
+  const id = await firestoreCreateDoc(env, 'articles', payload);
+  return { id, slug, action: 'created' };
+}
+
+async function firestoreSetDoc(env, collectionId, docId, data) {
+  const token = await getFirestoreAccessToken(env);
+  const projectId = getProjectId(env);
+  const res = await fetchWithTimeout(
+    `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/${collectionId}/${encodeURIComponent(docId)}`,
+    {
+      method: 'PATCH',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ fields: plainToFirestoreFields(data, { includeCreatedAt: true }) }),
+    },
+    BOT_TIMEOUT_MS
+  );
+  if (!res.ok) {
+    const detail = await res.text();
+    throw new Error(`Firestore set ${collectionId}/${docId} failed: ${res.status} ${detail.slice(0, 200)}`);
+  }
+  return docId;
+}
+
+async function firestoreDeleteDoc(env, collectionId, docId) {
+  const token = await getFirestoreAccessToken(env);
+  const projectId = getProjectId(env);
+  const res = await fetchWithTimeout(
+    `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/${collectionId}/${encodeURIComponent(docId)}`,
+    {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${token}` },
+    },
+    BOT_TIMEOUT_MS
+  );
+  if (!res.ok && res.status !== 404) {
+    throw new Error(`Firestore delete ${collectionId}/${docId} failed: ${res.status}`);
+  }
 }
 
 async function triggerDeployHook(env) {
@@ -1189,6 +1281,95 @@ async function downloadTelegramVoice(env, fileId) {
     base64: arrayBufferToBase64(buffer),
     mimeType: fileInfo.file_path.endsWith('.oga') || fileInfo.file_path.endsWith('.ogg') ? 'audio/ogg' : 'audio/mpeg',
   };
+}
+
+async function downloadTelegramPhoto(env, photos) {
+  if (!Array.isArray(photos) || photos.length === 0) return null;
+  // Pick the largest photo that fits under MAX_PHOTO_BYTES
+  const sorted = [...photos].sort((a, b) => (b.file_size || 0) - (a.file_size || 0));
+  const candidate = sorted.find((p) => !p.file_size || p.file_size <= MAX_PHOTO_BYTES) || sorted[sorted.length - 1];
+  if (!candidate?.file_id) return null;
+
+  const fileInfo = await callTelegramApi(env, 'getFile', { file_id: candidate.file_id });
+  if (!fileInfo?.file_path) return null;
+  const fileRes = await fetchWithTimeout(
+    `https://api.telegram.org/file/bot${env.TELEGRAM_BOT_TOKEN}/${fileInfo.file_path}`,
+    {},
+    BOT_TIMEOUT_MS
+  );
+  if (!fileRes.ok) return null;
+  const buffer = await fileRes.arrayBuffer();
+  if (buffer.byteLength > MAX_PHOTO_BYTES) return null;
+  return `data:image/jpeg;base64,${arrayBufferToBase64(buffer)}`;
+}
+
+async function formatArticleWithGemini(env, { text, voice, previousDraft } = {}) {
+  if (!env?.GEMINI_API_KEY) {
+    const lines = String(text || '').split('\n').map((l) => l.trim()).filter(Boolean);
+    const title = lines[0]?.slice(0, 80) || 'مقال جديد';
+    const body = lines.slice(1).join(' ') || title;
+    return {
+      title,
+      slug: sanitizeBotSlug(title) || `article-${Date.now()}`,
+      shortDescription: body.slice(0, 160),
+      content: `<p>${body}</p>`,
+    };
+  }
+
+  const parts = [{ text: ARTICLE_STYLE_PROMPT }];
+  if (previousDraft) {
+    parts.push({
+      text: `هذه المسودة السابقة للمقال. عدّلها بناءً على ملاحظة مصطفى:\n${JSON.stringify(previousDraft)}`,
+    });
+  }
+  if (text) parts.push({ text: `نص مصطفى:\n${text}` });
+  if (voice) {
+    parts.push({ inline_data: { mime_type: voice.mimeType, data: voice.base64 } });
+    parts.push({ text: 'فرّغ الرسالة الصوتية وحوّلها إلى مسودة مقال باللغة العربية بأسلوب مصطفى.' });
+  }
+
+  const res = await fetchWithTimeout(
+    `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(env.GEMINI_API_KEY)}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{ role: 'user', parts }],
+        generationConfig: { temperature: 0.45, responseMimeType: 'application/json' },
+      }),
+    },
+    BOT_TIMEOUT_MS
+  );
+  if (!res.ok) throw new Error(`Gemini API failed: ${res.status}`);
+  const result = await res.json();
+  const rawText = result?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+  const cleaned = rawText.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+  const parsed = JSON.parse(cleaned);
+  return {
+    title: String(parsed.title || '').trim(),
+    slug: sanitizeBotSlug(parsed.slug || parsed.title),
+    shortDescription: String(parsed.shortDescription || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim(),
+    content: String(parsed.content || '').trim(),
+  };
+}
+
+function formatArticlePreviewMessage(draft) {
+  const plain = String(draft.content || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+  return [
+    `📰 <b>معاينة المقال من بسيط</b>`,
+    ``,
+    `<b>العنوان:</b> ${draft.title}`,
+    `<b>الرابط (Slug):</b> <code>${draft.slug}</code>`,
+    draft.coverImage ? `🖼️ <b>صورة الغلاف:</b> مرفقة` : null,
+    ``,
+    `<b>الوصف المختصر:</b>\n${draft.shortDescription}`,
+    ``,
+    `<b>المحتوى:</b>\n${plain.slice(0, 700)}${plain.length > 700 ? '...' : ''}`,
+    ``,
+    `<i>لو حابب تعدّل أو ترفق صورة، اعمل Reply على الرسالة دي.</i>`,
+  ]
+    .filter((l) => l !== null)
+    .join('\n');
 }
 
 function extractJsonFromGemini(text) {
@@ -1289,12 +1470,147 @@ function formatDraftPreviewMessage(draft) {
     `<b>وصف البطاقة:</b>\n${draft.shortDescription}`,
     ``,
     `<b>القصة / التفاصيل:</b>\n${plainStory.slice(0, 800)}${plainStory.length > 800 ? '...' : ''}`,
+    draft.mainImage ? `🖼️ <b>صورة الغلاف:</b> مرفقة` : null,
     draft.demoLink ? `\n<b>المعاينة:</b> ${draft.demoLink}` : null,
     draft.githubLink ? `<b>GitHub:</b> ${draft.githubLink}` : null,
     ``,
-    `<i>لو حابب تعدّل أي حاجة، اعمل Reply على الرسالة دي واكتب تعديلك.</i>`,
+    `<i>لو حابب تعدّل أو تضيف صورة، اعمل Reply على الرسالة دي.</i>`,
   ];
   return lines.filter((l) => l !== null).join('\n');
+}
+
+async function sendProjectsPage(env, chatId, offset = 0, editMessageId = null) {
+  const all = await firestoreListDocs(env, 'projects', 200);
+  const published = all
+    .filter((p) => !p.status || p.status === 'published')
+    .sort((a, b) => String(b.updatedAt || b.createdAt || '').localeCompare(String(a.updatedAt || a.createdAt || '')));
+
+  if (published.length === 0) {
+    await callTelegramApi(env, 'sendMessage', {
+      chat_id: chatId,
+      text: '📂 لا توجد مشاريع منشورة حالياً.',
+      reply_markup: BASEET_BOTTOM_KEYBOARD,
+    });
+    return;
+  }
+
+  const pageSize = 4;
+  const safeOffset = Math.max(0, Math.min(offset, Math.max(0, published.length - 1)));
+  const slice = published.slice(safeOffset, safeOffset + pageSize);
+
+  const lines = [
+    `📂 <b>مشاريعك المنشورة (${published.length})</b> — صفحة ${Math.floor(safeOffset / pageSize) + 1}:`,
+    ``,
+    ...slice.map(
+      (p, i) =>
+        `${safeOffset + i + 1}. ${p.featured ? '⭐ ' : ''}<b>${p.title}</b>\n   <code>/${p.slug || p.id}</code>`
+    ),
+  ];
+
+  const keyboard = slice.map((p) => [
+    {
+      text: p.featured ? `☆ إلغاء تمييز: ${String(p.title).slice(0, 14)}` : `⭐ تمييز: ${String(p.title).slice(0, 16)}`,
+      callback_data: `toggle_featured:${p.id}`,
+    },
+    { text: '✏️ تعديل', callback_data: `edit_proj:${p.id}` },
+    { text: '🙈 أرشفة', callback_data: `archive_proj:${p.id}` },
+  ]);
+
+  const navRow = [];
+  if (safeOffset > 0) {
+    navRow.push({ text: '⬅️ السابق', callback_data: `proj_page:${Math.max(0, safeOffset - pageSize)}` });
+  }
+  if (safeOffset + pageSize < published.length) {
+    navRow.push({ text: 'التالي ➡️', callback_data: `proj_page:${safeOffset + pageSize}` });
+  }
+  if (navRow.length > 0) keyboard.push(navRow);
+
+  const payload = {
+    chat_id: chatId,
+    parse_mode: 'HTML',
+    text: lines.join('\n'),
+    reply_markup: { inline_keyboard: keyboard },
+  };
+
+  if (editMessageId) {
+    await callTelegramApi(env, 'editMessageText', { ...payload, message_id: editMessageId });
+  } else {
+    await callTelegramApi(env, 'sendMessage', payload);
+  }
+}
+
+async function sendSiteStats(env, chatId) {
+  const [projects, articles, services, messages, reviews] = await Promise.all([
+    firestoreListDocs(env, 'projects', 200).catch(() => []),
+    firestoreListDocs(env, 'articles', 200).catch(() => []),
+    firestoreListDocs(env, 'services', 200).catch(() => []),
+    firestoreListDocs(env, 'messages', 200).catch(() => []),
+    firestoreListDocs(env, 'reviews', 200).catch(() => []),
+  ]);
+
+  const pubProjects = projects.filter((p) => !p.status || p.status === 'published');
+  const pubArticles = articles.filter((a) => !a.status || a.status === 'published');
+  const pubServices = services.filter((s) => !s.status || s.status === 'published');
+  const unreadMessages = messages.filter((m) => m.read === false);
+  const pendingReviews = reviews.filter((r) => r.visible === false);
+
+  const text = [
+    `📊 <b>إحصائيات موقع جذع</b>`,
+    ``,
+    `🌳 <b>المشاريع المنشورة:</b> ${pubProjects.length} (مميز: ${pubProjects.filter((p) => p.featured).length})`,
+    `📜 <b>المقالات المنشورة:</b> ${pubArticles.length}`,
+    `🌿 <b>الخدمات المنشورة:</b> ${pubServices.length}`,
+    `📬 <b>رسائل غير مقروءة:</b> ${unreadMessages.length}`,
+    `💬 <b>آراء بانتظار الموافقة:</b> ${pendingReviews.length}`,
+  ].join('\n');
+
+  const inline_keyboard = [];
+  if (pendingReviews.length > 0) {
+    inline_keyboard.push([{ text: `💬 مراجعة الآراء المعلقة (${pendingReviews.length})`, callback_data: 'review_pending:0' }]);
+  }
+
+  await callTelegramApi(env, 'sendMessage', {
+    chat_id: chatId,
+    parse_mode: 'HTML',
+    text,
+    ...(inline_keyboard.length > 0 ? { reply_markup: { inline_keyboard } } : {}),
+  });
+}
+
+async function sendPendingReviews(env, chatId) {
+  const reviews = await firestoreListDocs(env, 'reviews', 200).catch(() => []);
+  const pending = reviews.filter((r) => r.visible === false).slice(0, 5);
+  if (pending.length === 0) {
+    await callTelegramApi(env, 'sendMessage', {
+      chat_id: chatId,
+      text: '✅ لا توجد آراء عملاء بانتظار المراجعة حالياً.',
+    });
+    return;
+  }
+
+  for (const r of pending) {
+    await callTelegramApi(env, 'sendMessage', {
+      chat_id: chatId,
+      parse_mode: 'HTML',
+      text: [
+        `💬 <b>رأي عميل جديد</b>`,
+        `<b>العميل:</b> ${r.clientName || 'عميل'}`,
+        r.serviceName ? `<b>الخدمة:</b> ${r.serviceName}` : null,
+        ``,
+        `«${r.reviewText || ''}»`,
+      ]
+        .filter(Boolean)
+        .join('\n'),
+      reply_markup: {
+        inline_keyboard: [
+          [
+            { text: '✅ نشر الرأي', callback_data: `approve_review:${r.id}` },
+            { text: '🗑️ حذف', callback_data: `delete_review:${r.id}` },
+          ],
+        ],
+      },
+    });
+  }
 }
 
 async function runGitHubRepoCheck(env, chatId, { manual = false } = {}) {
@@ -1389,7 +1705,7 @@ async function handleTelegramCallback(env, callbackQuery) {
     return;
   }
 
-  if (action === 'publish' || action === 'publish_featured') {
+  if (action === 'publish' || action === 'publish_featured' || action === 'publish_article') {
     const draft = await firestoreGetDoc(env, 'bot_drafts', target);
     if (!draft || !draft.draftJson) {
       await callTelegramApi(env, 'answerCallbackQuery', {
@@ -1401,8 +1717,15 @@ async function handleTelegramCallback(env, callbackQuery) {
     }
 
     const parsed = JSON.parse(draft.draftJson);
-    parsed.featured = action === 'publish_featured';
-    const result = await upsertProjectInFirestore(env, parsed);
+    const isArticle = action === 'publish_article' || draft.draftType === 'article';
+    let result;
+    if (isArticle) {
+      result = await upsertArticleInFirestore(env, parsed);
+    } else {
+      parsed.featured = action === 'publish_featured';
+      result = await upsertProjectInFirestore(env, parsed);
+    }
+
     await firestorePatchDoc(env, 'bot_drafts', target, { status: 'published' });
     const deploy = await triggerDeployHook(env);
 
@@ -1412,15 +1735,17 @@ async function handleTelegramCallback(env, callbackQuery) {
     });
 
     const siteUrl = env.SITE_URL || 'https://mostafayasser.online';
+    const pathSegment = isArticle ? 'article' : 'project';
+    const label = isArticle ? 'المقال' : 'المشروع';
     await callTelegramApi(env, 'editMessageText', {
       chat_id: chatId,
       message_id: messageId,
       parse_mode: 'HTML',
       text: [
-        `✅ <b>تم ${result.action === 'updated' ? 'تحديث' : 'نشر'} المشروع بنجاح!</b>`,
+        `✅ <b>تم ${result.action === 'updated' ? 'تحديث' : 'نشر'} ${label} بنجاح!</b>`,
         ``,
         `<b>${parsed.title}</b>`,
-        `🔗 ${siteUrl}/project/${result.slug}/`,
+        `🔗 ${siteUrl}/${pathSegment}/${result.slug}/`,
         deploy.triggered ? `🚀 تم إطلاق إعادة بناء الموقع تلقائياً.` : '',
       ]
         .filter(Boolean)
@@ -1439,6 +1764,84 @@ async function handleTelegramCallback(env, callbackQuery) {
       chat_id: chatId,
       message_id: messageId,
       text: '❌ تم إلغاء المسودة.',
+    });
+    return;
+  }
+
+  if (action === 'proj_page') {
+    await callTelegramApi(env, 'answerCallbackQuery', { callback_query_id: callbackQuery.id });
+    await sendProjectsPage(env, chatId, Number(target) || 0, messageId);
+    return;
+  }
+
+  if (action === 'toggle_featured') {
+    const proj = await firestoreGetDoc(env, 'projects', target);
+    if (proj) {
+      await firestorePatchDoc(env, 'projects', target, { featured: !proj.featured });
+      await callTelegramApi(env, 'answerCallbackQuery', {
+        callback_query_id: callbackQuery.id,
+        text: !proj.featured ? '⭐ تم تمييز المشروع' : 'تم إلغاء التمييز',
+      });
+      await sendProjectsPage(env, chatId, 0, messageId);
+    }
+    return;
+  }
+
+  if (action === 'archive_proj') {
+    await firestorePatchDoc(env, 'projects', target, { status: 'archived', featured: false });
+    await callTelegramApi(env, 'answerCallbackQuery', {
+      callback_query_id: callbackQuery.id,
+      text: '🙈 تمت أرشفة المشروع',
+    });
+    await sendProjectsPage(env, chatId, 0, messageId);
+    return;
+  }
+
+  if (action === 'edit_proj') {
+    const proj = await firestoreGetDoc(env, 'projects', target);
+    await firestoreSetDoc(env, 'bot_drafts', `mode_${chatId}`, {
+      mode: `edit_project:${target}`,
+      status: 'mode',
+    });
+    await callTelegramApi(env, 'answerCallbackQuery', { callback_query_id: callbackQuery.id });
+    await callTelegramApi(env, 'sendMessage', {
+      chat_id: chatId,
+      parse_mode: 'HTML',
+      text: `✏️ أرسل الآن التعديل المطلوب (نص، Voice، أو صورة غلاف جديدة) لمشروع <b>${proj?.title || target}</b>.`,
+    });
+    return;
+  }
+
+  if (action === 'review_pending') {
+    await callTelegramApi(env, 'answerCallbackQuery', { callback_query_id: callbackQuery.id });
+    await sendPendingReviews(env, chatId);
+    return;
+  }
+
+  if (action === 'approve_review') {
+    await firestorePatchDoc(env, 'reviews', target, { visible: true });
+    await callTelegramApi(env, 'answerCallbackQuery', {
+      callback_query_id: callbackQuery.id,
+      text: '✅ تم نشر الرأي على الموقع!',
+    });
+    await callTelegramApi(env, 'editMessageText', {
+      chat_id: chatId,
+      message_id: messageId,
+      text: '✅ تم نشر رأي العميل على الموقع.',
+    });
+    return;
+  }
+
+  if (action === 'delete_review') {
+    await firestoreDeleteDoc(env, 'reviews', target);
+    await callTelegramApi(env, 'answerCallbackQuery', {
+      callback_query_id: callbackQuery.id,
+      text: '🗑️ تم حذف الرأي.',
+    });
+    await callTelegramApi(env, 'editMessageText', {
+      chat_id: chatId,
+      message_id: messageId,
+      text: '🗑️ تم حذف الرأي.',
     });
     return;
   }
@@ -1508,30 +1911,72 @@ async function handleTelegramWebhook(request, env) {
 
     const text = String(message.text || message.caption || '').trim();
 
-    if (text === '/start' || text === '/help') {
+    if (text === '/start' || text === '/help' || text === '/menu') {
       await callTelegramApi(env, 'sendMessage', {
         chat_id: chatId,
         parse_mode: 'HTML',
         text: [
-          `🌸 أهلاً يا مصطفى! أنا <b>بسيط</b>، مساعدك لنشر وتحديث مشاريعك على <b>جذع</b>.`,
+          `🌸 أهلاً يا مصطفى! أنا <b>بسيط</b>، مساعدك الذكي لإدارة موقع <b>جذع</b> من تليجرام.`,
           ``,
-          `تقدر تستخدم أي طريقة من دول:`,
-          `• ابعتلي <b>رسالة نصية</b> أو حوّل منشور من <b>@mostafaYasserDev</b>`,
-          `• ابعتلي <b>رسالة صوتية (Voice)</b> تحكي فيها عن المشروع بطريقتك`,
-          `• استخدم <code>/check_github</code> لفحص مشاريع GitHub غير المضافة الآن`,
-          ``,
-          `هنسقلك المشروع بأسلوبك وأبعتلك معاينة توافق عليها بضغطة زر!`,
+          `تقدر تستخدم الأزرار بالأسفل أو تبعتلي مباشرة:`,
+          `• <b>رسالة نصية</b> أو منشور محوّل من <b>@mostafaYasserDev</b>`,
+          `• <b>رسالة صوتية (Voice)</b> تحكي فيها عن المشروع أو المقال`,
+          `• <b>صورة مع وصف</b> لإضافتها كغلاف تلقائياً`,
         ].join('\n'),
+        reply_markup: BASEET_BOTTOM_KEYBOARD,
       });
       return jsonResponse(200, { ok: true });
     }
 
-    if (text === '/check_github') {
+    if (text === '➕ مشروع جديد') {
+      await firestoreSetDoc(env, 'bot_drafts', `mode_${chatId}`, { mode: 'project', status: 'mode' }).catch(() => {});
+      await callTelegramApi(env, 'sendMessage', {
+        chat_id: chatId,
+        text: '🎙️ جاهز! ابعتلي نص أو Voice أو صورة مع وصف للمشروع الجديد (أو حوّل منشور من قناتك).',
+        reply_markup: BASEET_BOTTOM_KEYBOARD,
+      });
+      return jsonResponse(200, { ok: true });
+    }
+
+    if (text === '📰 مقال جديد') {
+      await firestoreSetDoc(env, 'bot_drafts', `mode_${chatId}`, { mode: 'article', status: 'mode' }).catch(() => {});
+      await callTelegramApi(env, 'sendMessage', {
+        chat_id: chatId,
+        text: '📝 جاهز! ابعتلي فكرة المقال أو Voice أو صورة غلاف مع النص، وهجهزلك مسودة مقال بأسلوبك.',
+        reply_markup: BASEET_BOTTOM_KEYBOARD,
+      });
+      return jsonResponse(200, { ok: true });
+    }
+
+    if (text === '/check_github' || text === '🔍 فحص GitHub') {
       await runGitHubRepoCheck(env, chatId, { manual: true });
       return jsonResponse(200, { ok: true });
     }
 
+    if (text === '/projects' || text === '📂 مشاريعي') {
+      await sendProjectsPage(env, chatId, 0);
+      return jsonResponse(200, { ok: true });
+    }
+
+    if (text === '/stats' || text === '📊 إحصائيات الموقع') {
+      await sendSiteStats(env, chatId);
+      return jsonResponse(200, { ok: true });
+    }
+
+    if (text === '/rebuild' || text === '🚀 إعادة بناء الموقع') {
+      const deploy = await triggerDeployHook(env);
+      await callTelegramApi(env, 'sendMessage', {
+        chat_id: chatId,
+        text: deploy.triggered
+          ? '🚀 تم إطلاق إعادة بناء الموقع على Cloudflare Workers Builds! سيظهر التحديث خلال دقيقة تقريباً.'
+          : '⚠️ تعذر إطلاق إعادة البناء. تأكد من ضبط CLOUDFLARE_DEPLOY_HOOK_URL.',
+        reply_markup: BASEET_BOTTOM_KEYBOARD,
+      });
+      return jsonResponse(200, { ok: true });
+    }
+
     let previousDraft = null;
+    let draftType = 'project';
     if (message.reply_to_message?.message_id) {
       const drafts = await firestoreListDocs(env, 'bot_drafts', 50).catch(() => []);
       const found = drafts.find(
@@ -1539,39 +1984,81 @@ async function handleTelegramWebhook(request, env) {
       );
       if (found?.draftJson) {
         previousDraft = JSON.parse(found.draftJson);
+        draftType = found.draftType || 'project';
       }
     }
 
-    let voice = null;
-    if (message.voice?.file_id) {
-      voice = await downloadTelegramVoice(env, message.voice.file_id);
+    if (!previousDraft) {
+      const modeDoc = await firestoreGetDoc(env, 'bot_drafts', `mode_${chatId}`).catch(() => null);
+      if (modeDoc?.mode === 'article') {
+        draftType = 'article';
+        await firestoreDeleteDoc(env, 'bot_drafts', `mode_${chatId}`).catch(() => {});
+      } else if (modeDoc?.mode && String(modeDoc.mode).startsWith('edit_project:')) {
+        const projId = String(modeDoc.mode).split(':')[1];
+        const existingProj = await firestoreGetDoc(env, 'projects', projId).catch(() => null);
+        if (existingProj) previousDraft = existingProj;
+        await firestoreDeleteDoc(env, 'bot_drafts', `mode_${chatId}`).catch(() => {});
+      }
     }
 
-    if (!text && !voice) {
+    const [voice, photoDataUri] = await Promise.all([
+      message.voice?.file_id ? downloadTelegramVoice(env, message.voice.file_id) : null,
+      message.photo ? downloadTelegramPhoto(env, message.photo) : null,
+    ]);
+
+    if (!text && !voice && !photoDataUri) {
       return jsonResponse(200, { ok: true });
     }
 
-    const draft = await formatProjectWithGemini(env, { text, voice, previousDraft });
+    let draft;
+    if (draftType === 'article') {
+      if (photoDataUri && !text && !voice && previousDraft) {
+        draft = { ...previousDraft, coverImage: photoDataUri };
+      } else {
+        draft = await formatArticleWithGemini(env, { text, voice, previousDraft });
+        if (photoDataUri) draft.coverImage = photoDataUri;
+        else if (previousDraft?.coverImage) draft.coverImage = previousDraft.coverImage;
+      }
+    } else {
+      if (photoDataUri && !text && !voice && previousDraft) {
+        draft = { ...previousDraft, mainImage: photoDataUri };
+      } else {
+        draft = await formatProjectWithGemini(env, { text, voice, previousDraft });
+        if (previousDraft?.id) draft.id = previousDraft.id;
+        if (photoDataUri) draft.mainImage = photoDataUri;
+        else if (previousDraft?.mainImage) draft.mainImage = previousDraft.mainImage;
+      }
+    }
+
     const draftId = await firestoreCreateDoc(env, 'bot_drafts', {
       status: 'pending',
+      draftType,
       chatId,
       draftJson: JSON.stringify(draft),
       previewMessageId: 0,
     });
 
+    const previewText =
+      draftType === 'article' ? formatArticlePreviewMessage(draft) : formatDraftPreviewMessage(draft);
+    const inline_keyboard =
+      draftType === 'article'
+        ? [
+            [{ text: '✅ نشر المقال الآن', callback_data: `publish_article:${draftId}` }],
+            [{ text: '❌ إلغاء', callback_data: `cancel:${draftId}` }],
+          ]
+        : [
+            [
+              { text: '✅ نشر الآن', callback_data: `publish:${draftId}` },
+              { text: '⭐ نشر كمميز', callback_data: `publish_featured:${draftId}` },
+            ],
+            [{ text: '❌ إلغاء', callback_data: `cancel:${draftId}` }],
+          ];
+
     const sent = await callTelegramApi(env, 'sendMessage', {
       chat_id: chatId,
       parse_mode: 'HTML',
-      text: formatDraftPreviewMessage(draft),
-      reply_markup: {
-        inline_keyboard: [
-          [
-            { text: '✅ نشر الآن', callback_data: `publish:${draftId}` },
-            { text: '⭐ نشر كمميز', callback_data: `publish_featured:${draftId}` },
-          ],
-          [{ text: '❌ إلغاء', callback_data: `cancel:${draftId}` }],
-        ],
-      },
+      text: previewText,
+      reply_markup: { inline_keyboard },
     });
 
     if (sent?.message_id) {
