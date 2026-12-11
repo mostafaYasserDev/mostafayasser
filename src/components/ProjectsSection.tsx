@@ -7,13 +7,14 @@ import { fetchPublishedDocs } from '@/lib/content';
 import { getCachedData, setCachedData } from '@/lib/public-cache';
 import SkeletonCards from './SkeletonCards';
 import EmptyState from './EmptyState';
-import { stripHtml } from '@/lib/text';
+import { stripHtml, parseTechnologies } from '@/lib/text';
 
 export interface ProjectData {
   id: string;
   title: string;
   slug?: string;
   shortDescription?: string;
+  technologies?: string;
   mainImage?: string;
   featured?: boolean;
   createdAt?: number;
@@ -122,6 +123,15 @@ export default function ProjectsSection({ initialProjects }: Props = {}) {
                 )}
                 <div className="card-content">
                   <h3 className="card-title">{p.title}</h3>
+                  {parseTechnologies(p.technologies, 3).length > 0 && (
+                    <div className="project-tech-badges">
+                      {parseTechnologies(p.technologies, 3).map((tech) => (
+                        <span key={tech} className="project-tech-badge">
+                          {tech}
+                        </span>
+                      ))}
+                    </div>
+                  )}
                   <p className="card-desc">{stripHtml(p.shortDescription)}</p>
                   <Link href={`/project/${targetSlug}`} className="btn">
                     عرض المشروع

@@ -1432,3 +1432,67 @@ html.dark-mode .inline-btn-green,     body.dark-mode .inline-btn-green     { bac
 /* Custom HTML block wrapper in rich content */
 .custom-html-block { margin: 16px 0; width: 100%; }
 
+/* Project Tech Badges & Filter Bar */
+.project-tech-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+.project-tech-badge {
+  display: inline-block;
+  font-size: 0.78rem;
+  font-weight: 600;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(140, 90, 53, 0.1);
+  color: var(--primary);
+  border: 1px solid rgba(140, 90, 53, 0.22);
+  direction: ltr;
+}
+html.dark-mode .project-tech-badge {
+  background: rgba(197, 138, 92, 0.14);
+  border-color: rgba(197, 138, 92, 0.3);
+}
+.projects-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 28px;
+}
+.projects-search-input {
+  flex: 1 1 240px;
+  max-width: 360px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border-color, rgba(140, 90, 53, 0.25));
+  background: var(--glass-bg);
+  color: var(--text-main);
+  font-family: inherit;
+  font-size: 0.95rem;
+}
+.projects-filter-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.projects-filter-pill {
+  padding: 7px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(140, 90, 53, 0.25);
+  background: transparent;
+  color: var(--text-main);
+  font-family: inherit;
+  font-size: 0.9rem;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+.projects-filter-pill.active,
+.projects-filter-pill:hover {
+  background: var(--primary);
+  color: #fff;
+  border-color: var(--primary);
+}
+

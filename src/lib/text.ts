@@ -37,3 +37,13 @@ export function stripHtml(value?: string | null): string {
     .replace(/\s+/g, ' ')
     .trim();
 }
+
+/** Splits a comma/Arabic-comma separated technologies string into clean badges. */
+export function parseTechnologies(value?: string | null, limit = 0): string[] {
+  if (!value) return [];
+  const items = String(value)
+    .split(/[,،]+/)
+    .map((item) => item.trim())
+    .filter(Boolean);
+  return limit > 0 ? items.slice(0, limit) : items;
+}

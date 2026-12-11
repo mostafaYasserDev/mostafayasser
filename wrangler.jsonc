@@ -14,5 +14,10 @@
   "vars": {
     "FIREBASE_PROJECT_ID": "jidhe-trunk",
     "SITE_URL": "https://mostafayasser.online"
+  },
+  "triggers": {
+    "crons": [
+      "0 16 * * 5"
+    ]
   }
 }

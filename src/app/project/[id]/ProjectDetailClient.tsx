@@ -7,7 +7,7 @@ import { useParams } from 'next/navigation';
 import { PublicProject, fetchDocBySlugOrId, robustDecode } from '@/lib/public-fetch';
 import { fetchPublishedDocs } from '@/lib/content';
 import HtmlContentRenderer from '@/components/HtmlContentRenderer';
-import { stripHtml } from '@/lib/text';
+import { stripHtml, parseTechnologies } from '@/lib/text';
 
 interface Props {
   initialProject?: PublicProject | null;
@@ -158,9 +158,13 @@ export default function ProjectDetailClient({ initialProject, paramId }: Props) 
             {project.title}
           </h1>
 
-          {project.technologies && (
-            <div className="detail-meta">
-              <span>التقنيات: {project.technologies}</span>
+          {parseTechnologies(project.technologies).length > 0 && (
+            <div className="detail-meta" style={{ flexWrap: 'wrap', gap: '8px' }}>
+              {parseTechnologies(project.technologies).map((tech) => (
+                <span key={tech} className="project-tech-badge" style={{ fontSize: '0.88rem', padding: '5px 12px' }}>
+                  {tech}
+                </span>
+              ))}
             </div>
           )}
         </div>

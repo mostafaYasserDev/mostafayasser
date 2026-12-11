@@ -957,9 +957,701 @@ async function serveNotFound(env, request) {
   );
 }
 
+const BOT_TIMEOUT_MS = 18000;
+const MAX_VOICE_BYTES = 4 * 1024 * 1024;
+const GITHUB_USERNAME = 'mostafaYasserDev';
+
+const PROJECT_STYLE_PROMPT = `أنت "بسيط"، مساعد شخصي للمطور مصطفى ياسر (جذع).
+مهمتك تحويل كلام مصطفى (نص، منشور من قناته @mostafaYasserDev، أو تفريغ رسالة صوتية) إلى بيانات مشروع جاهزة للنشر في موقعه الشخصي، مع الحفاظ التام على أسلوبه الشخصي وطابعه الدافئ الصادق بدون مبالغة تسويقية أو كليشيهات.
+
+قواعد الصياغة:
+1. حافظ على نبرة مصطفى الطبيعية (فصحى بسيطة دافئة أو لمسة مصرية قريبة كما وردت في كلامه) ولا تحول الكلام لإعلان شركات جاف.
+2. أعد JSON فقط (بدون Markdown أو \`\`\`) بالبنية التالية:
+{
+  "title": "عنوان واضح وجذاب للمشروع (5-9 كلمات)",
+  "slug": "english-kebab-case-slug",
+  "technologies": "Tech1, Tech2, Tech3",
+  "shortDescription": "ملخص قصير من جملة أو جملتين لبطاقة المشروع بدون أي وسوم HTML",
+  "fullDescription": "<p>فقرة أو فقرتان تحكي قصة المشروع وفكرته وما يقدمه بأسلوب مصطفى.</p>",
+  "demoLink": "رابط المعاينة إن وُجد أو نص فارغ",
+  "githubLink": "رابط GitHub إن وُجد أو نص فارغ"
+}`;
+
+function sanitizeBotSlug(value) {
+  return String(value || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9-]/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 80);
+}
+
+function arrayBufferToBase64(buffer) {
+  const bytes = new Uint8Array(buffer);
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+function firestoreFieldsToPlain(fields = {}) {
+  const out = {};
+  for (const [key, val] of Object.entries(fields)) {
+    if (!val || typeof val !== 'object') continue;
+    if ('stringValue' in val) out[key] = val.stringValue;
+    else if ('booleanValue' in val) out[key] = val.booleanValue;
+    else if ('integerValue' in val) out[key] = Number(val.integerValue);
+    else if ('doubleValue' in val) out[key] = Number(val.doubleValue);
+    else if ('timestampValue' in val) out[key] = val.timestampValue;
+  }
+  return out;
+}
+
+function plainToFirestoreFields(data, { includeCreatedAt = false } = {}) {
+  const now = new Date().toISOString();
+  const fields = {};
+  for (const [key, value] of Object.entries(data)) {
+    if (value === undefined || value === null) continue;
+    if (typeof value === 'boolean') {
+      fields[key] = { booleanValue: value };
+    } else if (typeof value === 'number' && Number.isFinite(value)) {
+      fields[key] = Number.isInteger(value) ? { integerValue: String(value) } : { doubleValue: value };
+    } else {
+      fields[key] = { stringValue: String(value) };
+    }
+  }
+  if (includeCreatedAt) fields.createdAt = { timestampValue: now };
+  fields.updatedAt = { timestampValue: now };
+  return fields;
+}
+
+function getProjectId(env) {
+  return env?.FIREBASE_PROJECT_ID || 'jidhe-trunk';
+}
+
+async function firestoreListDocs(env, collectionId, pageSize = 200) {
+  const token = await getFirestoreAccessToken(env);
+  const projectId = getProjectId(env);
+  const res = await fetchWithTimeout(
+    `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/${collectionId}?pageSize=${pageSize}`,
+    { headers: { Authorization: `Bearer ${token}` } },
+    BOT_TIMEOUT_MS
+  );
+  if (!res.ok) {
+    throw new Error(`Firestore list ${collectionId} failed: ${res.status}`);
+  }
+  const data = await res.json();
+  return (data.documents || []).map((doc) => ({
+    id: doc.name.split('/').pop(),
+    ...firestoreFieldsToPlain(doc.fields),
+  }));
+}
+
+async function firestoreGetDoc(env, collectionId, docId) {
+  const token = await getFirestoreAccessToken(env);
+  const projectId = getProjectId(env);
+  const res = await fetchWithTimeout(
+    `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/${collectionId}/${encodeURIComponent(docId)}`,
+    { headers: { Authorization: `Bearer ${token}` } },
+    BOT_TIMEOUT_MS
+  );
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(`Firestore get ${collectionId}/${docId} failed: ${res.status}`);
+  const doc = await res.json();
+  return { id: doc.name.split('/').pop(), ...firestoreFieldsToPlain(doc.fields) };
+}
+
+async function firestoreCreateDoc(env, collectionId, data) {
+  const token = await getFirestoreAccessToken(env);
+  const projectId = getProjectId(env);
+  const res = await fetchWithTimeout(
+    `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/${collectionId}`,
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ fields: plainToFirestoreFields(data, { includeCreatedAt: true }) }),
+    },
+    BOT_TIMEOUT_MS
+  );
+  if (!res.ok) {
+    const detail = await res.text();
+    throw new Error(`Firestore create ${collectionId} failed: ${res.status} ${detail.slice(0, 200)}`);
+  }
+  const created = await res.json();
+  return created.name.split('/').pop();
+}
+
+async function firestorePatchDoc(env, collectionId, docId, data) {
+  const token = await getFirestoreAccessToken(env);
+  const projectId = getProjectId(env);
+  const fields = plainToFirestoreFields(data, { includeCreatedAt: false });
+  const mask = Object.keys(fields)
+    .map((k) => `updateMask.fieldPaths=${encodeURIComponent(k)}`)
+    .join('&');
+  const res = await fetchWithTimeout(
+    `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/${collectionId}/${encodeURIComponent(docId)}?${mask}`,
+    {
+      method: 'PATCH',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ fields }),
+    },
+    BOT_TIMEOUT_MS
+  );
+  if (!res.ok) {
+    const detail = await res.text();
+    throw new Error(`Firestore patch ${collectionId}/${docId} failed: ${res.status} ${detail.slice(0, 200)}`);
+  }
+  return docId;
+}
+
+async function upsertProjectInFirestore(env, projectData) {
+  const slug = sanitizeBotSlug(projectData.slug || projectData.title);
+  if (!slug) throw new Error('Missing valid project slug.');
+
+  const payload = {
+    title: String(projectData.title || '').trim(),
+    slug,
+    technologies: String(projectData.technologies || '').trim(),
+    shortDescription: String(projectData.shortDescription || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim(),
+    fullDescription: String(projectData.fullDescription || '').trim(),
+    demoLink: String(projectData.demoLink || '').trim(),
+    githubLink: String(projectData.githubLink || '').trim(),
+    featured: Boolean(projectData.featured),
+    status: 'published',
+  };
+
+  const existing = await firestoreListDocs(env, 'projects', 200);
+  const match = existing.find((item) => item.slug === slug);
+  if (match) {
+    await firestorePatchDoc(env, 'projects', match.id, payload);
+    return { id: match.id, slug, action: 'updated' };
+  }
+
+  const id = await firestoreCreateDoc(env, 'projects', payload);
+  return { id, slug, action: 'created' };
+}
+
+async function triggerDeployHook(env) {
+  if (!env?.CLOUDFLARE_DEPLOY_HOOK_URL) return { triggered: false };
+  try {
+    const res = await fetchWithTimeout(env.CLOUDFLARE_DEPLOY_HOOK_URL, { method: 'POST' }, 8000);
+    return { triggered: res.ok, status: res.status };
+  } catch (err) {
+    console.error('Deploy hook failed:', err);
+    return { triggered: false };
+  }
+}
+
+async function callTelegramApi(env, method, body) {
+  const token = env.TELEGRAM_BOT_TOKEN;
+  if (!token) throw new Error('TELEGRAM_BOT_TOKEN is not configured.');
+  const res = await fetchWithTimeout(
+    `https://api.telegram.org/bot${token}/${method}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    },
+    BOT_TIMEOUT_MS
+  );
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.ok) {
+    throw new Error(`Telegram ${method} failed: ${res.status} ${JSON.stringify(data).slice(0, 200)}`);
+  }
+  return data.result;
+}
+
+async function downloadTelegramVoice(env, fileId) {
+  const fileInfo = await callTelegramApi(env, 'getFile', { file_id: fileId });
+  if (!fileInfo?.file_path) throw new Error('Telegram did not return a voice file path.');
+  if (fileInfo.file_size && fileInfo.file_size > MAX_VOICE_BYTES) {
+    throw new Error('حجم الرسالة الصوتية كبير جداً (الحد الأقصى 4MB).');
+  }
+  const fileRes = await fetchWithTimeout(
+    `https://api.telegram.org/file/bot${env.TELEGRAM_BOT_TOKEN}/${fileInfo.file_path}`,
+    {},
+    BOT_TIMEOUT_MS
+  );
+  if (!fileRes.ok) throw new Error(`Failed to download voice file: ${fileRes.status}`);
+  const buffer = await fileRes.arrayBuffer();
+  if (buffer.byteLength > MAX_VOICE_BYTES) {
+    throw new Error('حجم الرسالة الصوتية كبير جداً (الحد الأقصى 4MB).');
+  }
+  return {
+    base64: arrayBufferToBase64(buffer),
+    mimeType: fileInfo.file_path.endsWith('.oga') || fileInfo.file_path.endsWith('.ogg') ? 'audio/ogg' : 'audio/mpeg',
+  };
+}
+
+function extractJsonFromGemini(text) {
+  const cleaned = String(text || '')
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+  const parsed = JSON.parse(cleaned);
+  if (!parsed || typeof parsed !== 'object' || !parsed.title) {
+    throw new Error('Gemini response missing required project fields.');
+  }
+  return {
+    title: String(parsed.title || '').trim(),
+    slug: sanitizeBotSlug(parsed.slug || parsed.title),
+    technologies: String(parsed.technologies || '').trim(),
+    shortDescription: String(parsed.shortDescription || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim(),
+    fullDescription: String(parsed.fullDescription || '').trim(),
+    demoLink: String(parsed.demoLink || '').trim(),
+    githubLink: String(parsed.githubLink || '').trim(),
+  };
+}
+
+async function formatProjectWithGemini(env, { text, voice, previousDraft } = {}) {
+  if (!env?.GEMINI_API_KEY) {
+    // Graceful fallback when Gemini key is not yet configured
+    const lines = String(text || '').split('\n').map((l) => l.trim()).filter(Boolean);
+    const title = lines[0]?.slice(0, 80) || 'مشروع جديد';
+    const body = lines.slice(1).join(' ') || title;
+    return {
+      title,
+      slug: sanitizeBotSlug(title) || `project-${Date.now()}`,
+      technologies: '',
+      shortDescription: body.slice(0, 160),
+      fullDescription: `<p>${body}</p>`,
+      demoLink: '',
+      githubLink: '',
+    };
+  }
+
+  const parts = [{ text: PROJECT_STYLE_PROMPT }];
+  if (previousDraft) {
+    parts.push({
+      text: `هذه المسودة السابقة للمشروع. عدّلها بناءً على ملاحظة مصطفى الجديدة:\n${JSON.stringify(previousDraft)}`,
+    });
+  }
+  if (text) {
+    parts.push({ text: `نص مصطفى:\n${text}` });
+  }
+  if (voice) {
+    parts.push({
+      inline_data: {
+        mime_type: voice.mimeType,
+        data: voice.base64,
+      },
+    });
+    parts.push({ text: 'فرّغ هذه الرسالة الصوتية وحوّلها إلى بيانات المشروع المطلوبة باللغة العربية بأسلوب مصطفى.' });
+  }
+
+  const res = await fetchWithTimeout(
+    `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(env.GEMINI_API_KEY)}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{ role: 'user', parts }],
+        generationConfig: {
+          temperature: 0.4,
+          responseMimeType: 'application/json',
+        },
+      }),
+    },
+    BOT_TIMEOUT_MS
+  );
+
+  if (!res.ok) {
+    const detail = await res.text();
+    throw new Error(`Gemini API failed: ${res.status} ${detail.slice(0, 200)}`);
+  }
+
+  const result = await res.json();
+  const rawText = result?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+  return extractJsonFromGemini(rawText);
+}
+
+function formatDraftPreviewMessage(draft) {
+  const plainStory = String(draft.fullDescription || '')
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const lines = [
+    `🌸 <b>معاينة المشروع من بسيط</b>`,
+    ``,
+    `<b>العنوان:</b> ${draft.title}`,
+    `<b>الرابط (Slug):</b> <code>${draft.slug}</code>`,
+    draft.technologies ? `<b>التقنيات:</b> ${draft.technologies}` : null,
+    ``,
+    `<b>وصف البطاقة:</b>\n${draft.shortDescription}`,
+    ``,
+    `<b>القصة / التفاصيل:</b>\n${plainStory.slice(0, 800)}${plainStory.length > 800 ? '...' : ''}`,
+    draft.demoLink ? `\n<b>المعاينة:</b> ${draft.demoLink}` : null,
+    draft.githubLink ? `<b>GitHub:</b> ${draft.githubLink}` : null,
+    ``,
+    `<i>لو حابب تعدّل أي حاجة، اعمل Reply على الرسالة دي واكتب تعديلك.</i>`,
+  ];
+  return lines.filter((l) => l !== null).join('\n');
+}
+
+async function runGitHubRepoCheck(env, chatId, { manual = false } = {}) {
+  const headers = {
+    'User-Agent': 'Baseet-Jidhe-Portfolio-Bot',
+    Accept: 'application/vnd.github+json',
+  };
+  if (env.GITHUB_TOKEN) {
+    headers.Authorization = `Bearer ${env.GITHUB_TOKEN}`;
+  }
+
+  const ghRes = await fetchWithTimeout(
+    `https://api.github.com/users/${GITHUB_USERNAME}/repos?sort=pushed&per_page=30`,
+    { headers },
+    BOT_TIMEOUT_MS
+  );
+  if (!ghRes.ok) {
+    throw new Error(`GitHub API failed: ${ghRes.status}`);
+  }
+  const repos = await ghRes.json();
+
+  const [projects, ignored] = await Promise.all([
+    firestoreListDocs(env, 'projects', 200),
+    firestoreListDocs(env, 'ignored_repos', 200).catch(() => []),
+  ]);
+
+  const knownGithubUrls = new Set(
+    projects.map((p) => String(p.githubLink || '').toLowerCase().replace(/\/$/, '')).filter(Boolean)
+  );
+  const knownSlugs = new Set(projects.map((p) => String(p.slug || '').toLowerCase()).filter(Boolean));
+  const ignoredNames = new Set(ignored.map((i) => String(i.name || '').toLowerCase()));
+
+  const candidates = repos
+    .filter((repo) => !repo.archived && !ignoredNames.has(repo.name.toLowerCase()))
+    .filter((repo) => {
+      const url = String(repo.html_url || '').toLowerCase().replace(/\/$/, '');
+      const slug = sanitizeBotSlug(repo.name);
+      return !knownGithubUrls.has(url) && !knownSlugs.has(slug);
+    })
+    .slice(0, 5);
+
+  if (candidates.length === 0) {
+    if (manual && chatId) {
+      await callTelegramApi(env, 'sendMessage', {
+        chat_id: chatId,
+        text: '🌸 كل مشاريعك الحديثة على GitHub متزامنة بالفعل! لا توجد مستودعات جديدة معلقة.',
+      });
+    }
+    return { checked: repos.length, pending: 0 };
+  }
+
+  for (const repo of candidates) {
+    const msg = [
+      `🔔 <b>تذكير من بسيط: مستودع على GitHub غير مضاف للموقع</b>`,
+      ``,
+      `📦 <b>${repo.name}</b>${repo.language ? ` (${repo.language})` : ''}`,
+      repo.description ? `📝 ${repo.description}` : null,
+      `🔗 ${repo.html_url}`,
+      repo.homepage ? `🌐 ${repo.homepage}` : null,
+      ``,
+      `تحب تضيفه؟ ابعتلي Voice أو سطرين عنه وهرتبه فوراً!`,
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    await callTelegramApi(env, 'sendMessage', {
+      chat_id: chatId,
+      text: msg,
+      parse_mode: 'HTML',
+      reply_markup: {
+        inline_keyboard: [
+          [
+            { text: '✍️ أضفه الآن', callback_data: `prompt_repo:${repo.name.slice(0, 48)}` },
+            { text: '🙈 تجاهل', callback_data: `ignore_repo:${repo.name.slice(0, 48)}` },
+          ],
+        ],
+      },
+    });
+  }
+
+  return { checked: repos.length, pending: candidates.length };
+}
+
+async function handleTelegramCallback(env, callbackQuery) {
+  const data = String(callbackQuery.data || '');
+  const chatId = callbackQuery.message?.chat?.id;
+  const messageId = callbackQuery.message?.message_id;
+
+  const [action, target] = data.split(':');
+  if (!action || !target) {
+    await callTelegramApi(env, 'answerCallbackQuery', { callback_query_id: callbackQuery.id });
+    return;
+  }
+
+  if (action === 'publish' || action === 'publish_featured') {
+    const draft = await firestoreGetDoc(env, 'bot_drafts', target);
+    if (!draft || !draft.draftJson) {
+      await callTelegramApi(env, 'answerCallbackQuery', {
+        callback_query_id: callbackQuery.id,
+        text: 'المسودة غير موجودة أو منتهية.',
+        show_alert: true,
+      });
+      return;
+    }
+
+    const parsed = JSON.parse(draft.draftJson);
+    parsed.featured = action === 'publish_featured';
+    const result = await upsertProjectInFirestore(env, parsed);
+    await firestorePatchDoc(env, 'bot_drafts', target, { status: 'published' });
+    const deploy = await triggerDeployHook(env);
+
+    await callTelegramApi(env, 'answerCallbackQuery', {
+      callback_query_id: callbackQuery.id,
+      text: 'تم النشر بنجاح! 🎉',
+    });
+
+    const siteUrl = env.SITE_URL || 'https://mostafayasser.online';
+    await callTelegramApi(env, 'editMessageText', {
+      chat_id: chatId,
+      message_id: messageId,
+      parse_mode: 'HTML',
+      text: [
+        `✅ <b>تم ${result.action === 'updated' ? 'تحديث' : 'نشر'} المشروع بنجاح!</b>`,
+        ``,
+        `<b>${parsed.title}</b>`,
+        `🔗 ${siteUrl}/project/${result.slug}/`,
+        deploy.triggered ? `🚀 تم إطلاق إعادة بناء الموقع تلقائياً.` : '',
+      ]
+        .filter(Boolean)
+        .join('\n'),
+    });
+    return;
+  }
+
+  if (action === 'cancel') {
+    await firestorePatchDoc(env, 'bot_drafts', target, { status: 'cancelled' }).catch(() => {});
+    await callTelegramApi(env, 'answerCallbackQuery', {
+      callback_query_id: callbackQuery.id,
+      text: 'تم إلغاء المسودة.',
+    });
+    await callTelegramApi(env, 'editMessageText', {
+      chat_id: chatId,
+      message_id: messageId,
+      text: '❌ تم إلغاء المسودة.',
+    });
+    return;
+  }
+
+  if (action === 'ignore_repo') {
+    await firestoreCreateDoc(env, 'ignored_repos', { name: target });
+    await callTelegramApi(env, 'answerCallbackQuery', {
+      callback_query_id: callbackQuery.id,
+      text: `تم تجاهل ${target}`,
+    });
+    await callTelegramApi(env, 'editMessageText', {
+      chat_id: chatId,
+      message_id: messageId,
+      text: `🙈 تم تجاهل المستودع <b>${target}</b> ولن أذكّرك به مجدداً.`,
+      parse_mode: 'HTML',
+    });
+    return;
+  }
+
+  if (action === 'prompt_repo') {
+    await callTelegramApi(env, 'answerCallbackQuery', { callback_query_id: callbackQuery.id });
+    await callTelegramApi(env, 'sendMessage', {
+      chat_id: chatId,
+      text: `🎙️ تمام! ابعتلي Voice أو سطرين تحكي فيهم عن مشروع <b>${target}</b> بأسلوبك، ومعاه أي رابط حابب تضيفه، وأنا هرتبهولك للمعاينة فوراً.`,
+      parse_mode: 'HTML',
+    });
+  }
+}
+
+async function handleTelegramWebhook(request, env) {
+  if (request.method !== 'POST') {
+    return jsonResponse(405, { error: 'Method not allowed' });
+  }
+
+  if (env.TELEGRAM_WEBHOOK_SECRET) {
+    const headerSecret = request.headers.get('X-Telegram-Bot-Api-Secret-Token');
+    if (headerSecret !== env.TELEGRAM_WEBHOOK_SECRET) {
+      return jsonResponse(401, { error: 'Unauthorized' });
+    }
+  }
+
+  let update;
+  try {
+    update = await request.json();
+  } catch {
+    return jsonResponse(400, { error: 'Invalid JSON' });
+  }
+
+  const adminChatId = String(env.TELEGRAM_ADMIN_CHAT_ID || '');
+  const chatId = String(
+    update?.message?.chat?.id ?? update?.callback_query?.message?.chat?.id ?? ''
+  );
+
+  // Ignore updates from any chat other than the owner
+  if (!adminChatId || !chatId || chatId !== adminChatId) {
+    return jsonResponse(200, { ok: true });
+  }
+
+  try {
+    if (update.callback_query) {
+      await handleTelegramCallback(env, update.callback_query);
+      return jsonResponse(200, { ok: true });
+    }
+
+    const message = update.message;
+    if (!message) return jsonResponse(200, { ok: true });
+
+    const text = String(message.text || message.caption || '').trim();
+
+    if (text === '/start' || text === '/help') {
+      await callTelegramApi(env, 'sendMessage', {
+        chat_id: chatId,
+        parse_mode: 'HTML',
+        text: [
+          `🌸 أهلاً يا مصطفى! أنا <b>بسيط</b>، مساعدك لنشر وتحديث مشاريعك على <b>جذع</b>.`,
+          ``,
+          `تقدر تستخدم أي طريقة من دول:`,
+          `• ابعتلي <b>رسالة نصية</b> أو حوّل منشور من <b>@mostafaYasserDev</b>`,
+          `• ابعتلي <b>رسالة صوتية (Voice)</b> تحكي فيها عن المشروع بطريقتك`,
+          `• استخدم <code>/check_github</code> لفحص مشاريع GitHub غير المضافة الآن`,
+          ``,
+          `هنسقلك المشروع بأسلوبك وأبعتلك معاينة توافق عليها بضغطة زر!`,
+        ].join('\n'),
+      });
+      return jsonResponse(200, { ok: true });
+    }
+
+    if (text === '/check_github') {
+      await runGitHubRepoCheck(env, chatId, { manual: true });
+      return jsonResponse(200, { ok: true });
+    }
+
+    let previousDraft = null;
+    if (message.reply_to_message?.message_id) {
+      const drafts = await firestoreListDocs(env, 'bot_drafts', 50).catch(() => []);
+      const found = drafts.find(
+        (d) => Number(d.previewMessageId) === Number(message.reply_to_message.message_id) && d.status === 'pending'
+      );
+      if (found?.draftJson) {
+        previousDraft = JSON.parse(found.draftJson);
+      }
+    }
+
+    let voice = null;
+    if (message.voice?.file_id) {
+      voice = await downloadTelegramVoice(env, message.voice.file_id);
+    }
+
+    if (!text && !voice) {
+      return jsonResponse(200, { ok: true });
+    }
+
+    const draft = await formatProjectWithGemini(env, { text, voice, previousDraft });
+    const draftId = await firestoreCreateDoc(env, 'bot_drafts', {
+      status: 'pending',
+      chatId,
+      draftJson: JSON.stringify(draft),
+      previewMessageId: 0,
+    });
+
+    const sent = await callTelegramApi(env, 'sendMessage', {
+      chat_id: chatId,
+      parse_mode: 'HTML',
+      text: formatDraftPreviewMessage(draft),
+      reply_markup: {
+        inline_keyboard: [
+          [
+            { text: '✅ نشر الآن', callback_data: `publish:${draftId}` },
+            { text: '⭐ نشر كمميز', callback_data: `publish_featured:${draftId}` },
+          ],
+          [{ text: '❌ إلغاء', callback_data: `cancel:${draftId}` }],
+        ],
+      },
+    });
+
+    if (sent?.message_id) {
+      await firestorePatchDoc(env, 'bot_drafts', draftId, {
+        previewMessageId: sent.message_id,
+      }).catch(() => {});
+    }
+
+    return jsonResponse(200, { ok: true });
+  } catch (err) {
+    console.error('Telegram webhook error:', err);
+    await callTelegramApi(env, 'sendMessage', {
+      chat_id: chatId,
+      text: `⚠️ حصل خطأ أثناء المعالجة: ${err.message || 'خطأ غير متوقع'}`,
+    }).catch(() => {});
+    return jsonResponse(200, { ok: true });
+  }
+}
+
+async function handleBotProjectsApi(request, env) {
+  if (request.method !== 'POST') {
+    return jsonResponse(405, { error: 'Method not allowed' });
+  }
+
+  if (!env.BOT_API_SECRET) {
+    return jsonResponse(503, { error: 'Bot API is not configured.' });
+  }
+
+  const authHeader = request.headers.get('Authorization') || '';
+  if (authHeader !== `Bearer ${env.BOT_API_SECRET}`) {
+    return jsonResponse(401, { error: 'Unauthorized' });
+  }
+
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return jsonResponse(400, { error: 'Invalid JSON body' });
+  }
+
+  if (!body || typeof body !== 'object') {
+    return jsonResponse(400, { error: 'Invalid payload' });
+  }
+
+  try {
+    let projectData = body;
+    if (body.rawText && !body.title) {
+      projectData = await formatProjectWithGemini(env, { text: String(body.rawText) });
+      if (typeof body.featured === 'boolean') projectData.featured = body.featured;
+    }
+
+    if (!projectData.title) {
+      return jsonResponse(400, { error: 'Project title is required.' });
+    }
+
+    const result = await upsertProjectInFirestore(env, projectData);
+    const deploy = body.skipDeploy ? { triggered: false } : await triggerDeployHook(env);
+
+    return jsonResponse(200, {
+      ok: true,
+      ...result,
+      deployTriggered: deploy.triggered,
+    });
+  } catch (err) {
+    console.error('Bot projects API error:', err);
+    return jsonResponse(500, { error: err.message || 'Failed to save project' });
+  }
+}
+
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
+
+    // Baseet Telegram webhook and unified bot projects API
+    if (url.pathname === '/api/telegram-webhook') {
+      return withSecurityHeaders(await handleTelegramWebhook(request, env, ctx));
+    }
+    if (url.pathname === '/api/bot/projects') {
+      return withSecurityHeaders(await handleBotProjectsApi(request, env, ctx));
+    }
 
     // Public form API (Turnstile + Firestore service account).
     // Must run before the trailing-slash redirect so POSTs are not 308'd.
@@ -1003,5 +1695,16 @@ export default {
     }
 
     return serveNotFound(env, request);
+  },
+
+  async scheduled(event, env, ctx) {
+    if (!env.TELEGRAM_BOT_TOKEN || !env.TELEGRAM_ADMIN_CHAT_ID) {
+      return;
+    }
+    ctx.waitUntil(
+      runGitHubRepoCheck(env, String(env.TELEGRAM_ADMIN_CHAT_ID), { manual: false }).catch((err) => {
+        console.error('Scheduled GitHub check failed:', err);
+      })
+    );
   },
 };
