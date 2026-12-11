@@ -25,7 +25,11 @@ export default function HtmlContentRenderer({ content, className = 'detail-conte
   const containerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!containerRef.current || !content) return;
+    if (!containerRef.current) return;
+    if (!content) {
+      containerRef.current.innerHTML = '';
+      return;
+    }
 
     const container = containerRef.current;
     const iframes: HTMLIFrameElement[] = [];
@@ -61,6 +65,18 @@ export default function HtmlContentRenderer({ content, className = 'detail-conte
       iframes.push(iframe);
     } else {
       // 2. Render normal HTML with embedded custom HTML blocks (Sanitized safely)
+      const hasHtmlTags = /<[a-z][\s\S]*>/i.test(trimmed);
+      if (!hasHtmlTags) {
+        // Plain-text content (e.g., from a textarea): preserve line breaks safely.
+        const escaped = content
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/\n/g, '<br />');
+        container.innerHTML = escaped;
+        return;
+      }
+
       const cleanHtml = DOMPurify.sanitize(content, {
         ADD_TAGS: ['iframe'],
         ADD_ATTR: ['target', 'data-html-src', 'style', 'class'],

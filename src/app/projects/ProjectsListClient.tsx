@@ -5,6 +5,7 @@ import React, { useState } from 'react';
 import Link from 'next/link';
 import EmptyState from '@/components/EmptyState';
 import { ProjectData } from '@/components/ProjectsSection';
+import { stripHtml } from '@/lib/text';
 
 const PAGE_SIZE = 6;
 
@@ -44,7 +45,7 @@ export default function ProjectsListClient({ initialProjects }: Props) {
                 )}
                 <div className="card-content">
                   <h3 className="card-title">{p.title}</h3>
-                  <p className="card-desc">{p.shortDescription}</p>
+                  <p className="card-desc">{stripHtml(p.shortDescription)}</p>
                   <Link href={`/project/${targetSlug}`} className="btn">
                     عرض المشروع
                   </Link>

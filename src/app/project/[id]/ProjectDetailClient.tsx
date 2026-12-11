@@ -7,6 +7,7 @@ import { useParams } from 'next/navigation';
 import { PublicProject, fetchDocBySlugOrId, robustDecode } from '@/lib/public-fetch';
 import { fetchPublishedDocs } from '@/lib/content';
 import HtmlContentRenderer from '@/components/HtmlContentRenderer';
+import { stripHtml } from '@/lib/text';
 
 interface Props {
   initialProject?: PublicProject | null;
@@ -247,7 +248,7 @@ export default function ProjectDetailClient({ initialProject, paramId }: Props) 
                   )}
                   <h4 style={{ fontSize: '1.1rem', marginBottom: '10px', lineHeight: 1.4 }}>{rel.title}</h4>
                   <p className="card-desc" style={{ fontSize: '0.9rem', marginBottom: '15px' }}>
-                    {rel.shortDescription}
+                    {stripHtml(rel.shortDescription)}
                   </p>
                   <Link href={`/project/${rel.slug || rel.id}`} className="btn" style={{ fontSize: '0.9rem', padding: '8px 16px' }}>
                     عرض المشروع

@@ -7,6 +7,7 @@ import { fetchPublishedDocs } from '@/lib/content';
 import { getCachedData, setCachedData } from '@/lib/public-cache';
 import SkeletonCards from './SkeletonCards';
 import EmptyState from './EmptyState';
+import { stripHtml } from '@/lib/text';
 
 export interface ProjectData {
   id: string;
@@ -121,7 +122,7 @@ export default function ProjectsSection({ initialProjects }: Props = {}) {
                 )}
                 <div className="card-content">
                   <h3 className="card-title">{p.title}</h3>
-                  <p className="card-desc">{p.shortDescription}</p>
+                  <p className="card-desc">{stripHtml(p.shortDescription)}</p>
                   <Link href={`/project/${targetSlug}`} className="btn">
                     عرض المشروع
                   </Link>

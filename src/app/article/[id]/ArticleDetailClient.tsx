@@ -7,6 +7,7 @@ import { useParams } from 'next/navigation';
 import { PublicArticle, fetchDocBySlugOrId, robustDecode } from '@/lib/public-fetch';
 import { fetchPublishedDocs } from '@/lib/content';
 import HtmlContentRenderer from '@/components/HtmlContentRenderer';
+import { stripHtml } from '@/lib/text';
 
 interface Props {
   initialArticle?: PublicArticle | null;
@@ -126,7 +127,7 @@ export default function ArticleDetailClient({ initialArticle, paramId }: Props) 
   }
 
   // Calculate approximate reading time
-  const plainText = (article.content || '').replace(/<[^>]*>/g, ' ').trim();
+  const plainText = stripHtml(article.content);
   const wordCount = plainText.split(/\s+/).filter(Boolean).length;
   const readTimeMinutes = Math.max(1, Math.ceil(wordCount / 180));
 
@@ -218,7 +219,7 @@ export default function ArticleDetailClient({ initialArticle, paramId }: Props) 
                   )}
                   <h4 style={{ fontSize: '1.1rem', marginBottom: '10px', lineHeight: 1.4 }}>{rel.title}</h4>
                   <p className="card-desc" style={{ fontSize: '0.9rem', marginBottom: '15px' }}>
-                    {rel.shortDescription}
+                    {stripHtml(rel.shortDescription)}
                   </p>
                   <Link href={`/article/${rel.slug || rel.id}`} className="btn" style={{ fontSize: '0.9rem', padding: '8px 16px' }}>
                     اقرأ المقال

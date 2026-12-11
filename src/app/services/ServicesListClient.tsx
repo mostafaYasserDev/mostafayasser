@@ -5,6 +5,7 @@ import React, { useState } from 'react';
 import Link from 'next/link';
 import EmptyState from '@/components/EmptyState';
 import { ServiceData } from '@/components/ServicesSection';
+import { stripHtml } from '@/lib/text';
 
 const PAGE_SIZE = 6;
 
@@ -44,7 +45,7 @@ export default function ServicesListClient({ initialServices }: Props) {
                 )}
                 <div className="card-content">
                   <h3 className="card-title">{s.title}</h3>
-                  <p className="card-desc">{s.description}</p>
+                  <p className="card-desc">{stripHtml(s.description)}</p>
                   <Link href={`/service/${targetSlug}`} className="btn">
                     تفاصيل الخدمة
                   </Link>

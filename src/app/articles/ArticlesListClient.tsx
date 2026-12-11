@@ -5,6 +5,7 @@ import React, { useState } from 'react';
 import Link from 'next/link';
 import EmptyState from '@/components/EmptyState';
 import { ArticleData } from '@/components/ArticlesSection';
+import { stripHtml } from '@/lib/text';
 
 const PAGE_SIZE = 6;
 
@@ -44,7 +45,7 @@ export default function ArticlesListClient({ initialArticles }: Props) {
                 )}
                 <div className="card-content">
                   <h3 className="card-title">{a.title}</h3>
-                  <p className="card-desc">{a.shortDescription}</p>
+                  <p className="card-desc">{stripHtml(a.shortDescription)}</p>
                   <Link href={`/article/${targetSlug}`} className="btn">
                     اقرأ المزيد
                   </Link>

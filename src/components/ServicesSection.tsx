@@ -7,6 +7,7 @@ import { fetchPublishedDocs } from '@/lib/content';
 import { getCachedData, setCachedData } from '@/lib/public-cache';
 import SkeletonCards from './SkeletonCards';
 import EmptyState from './EmptyState';
+import { stripHtml } from '@/lib/text';
 
 export interface ServiceData {
   id: string;
@@ -121,7 +122,7 @@ export default function ServicesSection({ initialServices }: Props = {}) {
                 )}
                 <div className="card-content">
                   <h3 className="card-title">{s.title}</h3>
-                  <p className="card-desc">{s.description}</p>
+                  <p className="card-desc">{stripHtml(s.description)}</p>
                   <Link href={`/service/${targetSlug}`} className="btn">
                     تفاصيل الخدمة
                   </Link>

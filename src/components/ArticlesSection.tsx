@@ -7,6 +7,7 @@ import { fetchPublishedDocs, sortByDateDesc } from '@/lib/content';
 import { getCachedData, setCachedData } from '@/lib/public-cache';
 import SkeletonCards from './SkeletonCards';
 import EmptyState from './EmptyState';
+import { stripHtml } from '@/lib/text';
 
 export interface ArticleData {
   id: string;
@@ -125,7 +126,7 @@ export default function ArticlesSection({ initialArticles }: Props = {}) {
                 )}
                 <div className="card-content">
                   <h3 className="card-title">{a.title}</h3>
-                  <p className="card-desc">{a.shortDescription}</p>
+                  <p className="card-desc">{stripHtml(a.shortDescription)}</p>
                   <Link href={`/article/${targetSlug}`} className="btn">
                     اقرأ المزيد
                   </Link>

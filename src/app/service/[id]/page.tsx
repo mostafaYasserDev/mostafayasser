@@ -4,6 +4,7 @@ import { fetchDocBySlugOrId, PublicService, robustDecode, getPublicImageUrl } fr
 import { fetchPublishedDocs } from '@/lib/content';
 import { serializeJsonLd } from '@/lib/json-ld';
 import { SITE_URL, absoluteUrl } from '@/lib/site';
+import { stripHtml } from '@/lib/text';
 import ServiceDetailClient from './ServiceDetailClient';
 
 
@@ -38,7 +39,7 @@ export async function generateMetadata({
 
   const title = `خدمة ${service.title} - مصطفى ياسر | جذع`;
   const description =
-    service.description.replace(/<[^>]*>/g, '').slice(0, 160) ||
+    stripHtml(service.description).slice(0, 160) ||
     `تعرف على تفاصيل ومميزات خدمة ${service.title} المقدمة من المطور مصطفى ياسر (جذع). حلول برمجية احترافية واستشارات تقنية.`;
   const image = getPublicImageUrl(service.mainImage, 'services', service.id);
   const canonicalUrl = absoluteUrl(`/service/${encodeURIComponent(service.slug || service.id)}`);
@@ -93,7 +94,7 @@ export default async function ServiceDetailPage({
           {
             '@type': 'Service',
             name: service.title,
-            description: service.description.replace(/<[^>]*>/g, '').slice(0, 250),
+            description: stripHtml(service.description).slice(0, 250),
             provider: {
               '@type': 'Person',
               name: 'مصطفى ياسر',

@@ -7,6 +7,7 @@ import { useParams } from 'next/navigation';
 import { PublicService, fetchDocBySlugOrId, robustDecode } from '@/lib/public-fetch';
 import { fetchPublishedDocs } from '@/lib/content';
 import HtmlContentRenderer from '@/components/HtmlContentRenderer';
+import { stripHtml } from '@/lib/text';
 
 interface Props {
   initialService?: PublicService | null;
@@ -200,7 +201,7 @@ export default function ServiceDetailClient({ initialService, paramId }: Props) 
                 <div key={rel.id} className="card content-in" style={{ padding: '20px' }}>
                   <h4 style={{ fontSize: '1.15rem', marginBottom: '10px', color: 'var(--primary)' }}>{rel.title}</h4>
                   <p className="card-desc" style={{ fontSize: '0.9rem', marginBottom: '15px' }}>
-                    {rel.description.replace(/<[^>]*>/g, '').slice(0, 100)}...
+                    {stripHtml(rel.description).slice(0, 100)}...
                   </p>
                   <Link href={`/service/${rel.slug || rel.id}`} className="btn" style={{ fontSize: '0.9rem', padding: '8px 16px' }}>
                     تفاصيل الخدمة
