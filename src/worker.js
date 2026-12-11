@@ -2083,14 +2083,16 @@ async function handleTelegramCallback(env, callbackQuery) {
 
   if (action === 'toggle_featured') {
     const proj = await firestoreGetDoc(env, 'projects', target);
-    if (proj) {
-      await firestorePatchDoc(env, 'projects', target, { featured: !proj.featured });
-      await callTelegramApi(env, 'answerCallbackQuery', {
-        callback_query_id: callbackQuery.id,
-        text: !proj.featured ? '⭐ تم تمييز المشروع' : 'تم إلغاء التمييز',
-      });
-      await sendProjectsPage(env, chatId, 0, messageId);
+    if (!proj) {
+      await callTelegramApi(env, 'answerCallbackQuery', { callback_query_id: callbackQuery.id, text: 'المشروع غير موجود.' });
+      return;
     }
+    await firestorePatchDoc(env, 'projects', target, { featured: !proj.featured });
+    await callTelegramApi(env, 'answerCallbackQuery', {
+      callback_query_id: callbackQuery.id,
+      text: !proj.featured ? '⭐ تم تمييز المشروع' : 'تم إلغاء التمييز',
+    });
+    await sendProjectsPage(env, chatId, 0, messageId);
     return;
   }
 
@@ -2235,14 +2237,16 @@ async function handleTelegramCallback(env, callbackQuery) {
 
   if (action === 'toggle_srv_featured') {
     const srv = await firestoreGetDoc(env, 'services', target);
-    if (srv) {
-      await firestorePatchDoc(env, 'services', target, { featured: !srv.featured });
-      await callTelegramApi(env, 'answerCallbackQuery', {
-        callback_query_id: callbackQuery.id,
-        text: !srv.featured ? '⭐ تم تمييز الخدمة' : 'تم إلغاء التمييز',
-      });
-      await sendServicesPage(env, chatId, 0, messageId);
+    if (!srv) {
+      await callTelegramApi(env, 'answerCallbackQuery', { callback_query_id: callbackQuery.id, text: 'الخدمة غير موجودة.' });
+      return;
     }
+    await firestorePatchDoc(env, 'services', target, { featured: !srv.featured });
+    await callTelegramApi(env, 'answerCallbackQuery', {
+      callback_query_id: callbackQuery.id,
+      text: !srv.featured ? '⭐ تم تمييز الخدمة' : 'تم إلغاء التمييز',
+    });
+    await sendServicesPage(env, chatId, 0, messageId);
     return;
   }
 
@@ -2287,14 +2291,16 @@ async function handleTelegramCallback(env, callbackQuery) {
 
   if (action === 'toggle_don') {
     const don = await firestoreGetDoc(env, 'donations', target);
-    if (don) {
-      await firestorePatchDoc(env, 'donations', target, { active: !don.active });
-      await callTelegramApi(env, 'answerCallbackQuery', {
-        callback_query_id: callbackQuery.id,
-        text: !don.active ? '▶️ تم تفعيل وسيلة الدعم' : '⏸️ تم تعطيل وسيلة الدعم',
-      });
-      await sendDonationsList(env, chatId);
+    if (!don) {
+      await callTelegramApi(env, 'answerCallbackQuery', { callback_query_id: callbackQuery.id, text: 'وسيلة الدعم غير موجودة.' });
+      return;
     }
+    await firestorePatchDoc(env, 'donations', target, { active: !don.active });
+    await callTelegramApi(env, 'answerCallbackQuery', {
+      callback_query_id: callbackQuery.id,
+      text: !don.active ? '▶️ تم تفعيل وسيلة الدعم' : '⏸️ تم تعطيل وسيلة الدعم',
+    });
+    await sendDonationsList(env, chatId);
     return;
   }
 
@@ -2334,6 +2340,13 @@ async function handleTelegramCallback(env, callbackQuery) {
       callback_query_id: callbackQuery.id,
       text: deploy.triggered ? '🚀 تم إطلاق إعادة البناء!' : '⚠️ تعذر إطلاق إعادة البناء',
     });
+    await callTelegramApi(env, 'sendMessage', {
+      chat_id: chatId,
+      text: deploy.triggered
+        ? '🚀 تم إطلاق إعادة بناء الموقع على Cloudflare Workers Builds! سيظهر التحديث خلال دقيقة تقريباً.'
+        : '⚠️ تعذر إطلاق إعادة البناء. تأكد من ضبط CLOUDFLARE_DEPLOY_HOOK_URL.',
+      reply_markup: BASEET_BOTTOM_KEYBOARD,
+    });
     return;
   }
 
@@ -2363,10 +2376,11 @@ async function handleTelegramCallback(env, callbackQuery) {
   }
 
   if (action === 'prompt_repo') {
+    await firestoreSetDoc(env, 'bot_drafts', `mode_${chatId}`, { mode: `add_repo:${target}`, status: 'mode' }).catch(() => {});
     await callTelegramApi(env, 'answerCallbackQuery', { callback_query_id: callbackQuery.id });
     await callTelegramApi(env, 'sendMessage', {
       chat_id: chatId,
-      text: `🎙️ تمام! ابعتلي Voice أو سطرين تحكي فيهم عن مشروع <b>${target}</b> بأسلوبك، ومعاه أي رابط حابب تضيفه، وأنا هرتبهولك للمعاينة فوراً.`,
+      text: `🎙️ تمام! ابعتلي Voice أو سطرين تحكي فيهم عن مشروع <b>${escapeTelegramHtml(target)}</b> بأسلوبك، وأنا هضيف رابط GitHub بتاعه تلقائياً وأبعتلك المعاينة.`,
       parse_mode: 'HTML',
     });
   }
@@ -2596,8 +2610,17 @@ async function handleTelegramWebhook(request, env) {
       }
       if (activeMode === 'edit_bio' && text) {
         await firestoreDeleteDoc(env, 'bot_drafts', `mode_${chatId}`).catch(() => {});
-        await firestoreSetDoc(env, 'settings', 'general', { aboutText: text });
-        await callTelegramApi(env, 'sendMessage', { chat_id: chatId, text: '✅ تم تحديث النبذة التعريفية في الإعدادات.' });
+        const existingGeneral = await firestoreGetDoc(env, 'settings', 'general').catch(() => null);
+        if (existingGeneral) {
+          await firestorePatchDoc(env, 'settings', 'general', { aboutText: text });
+        } else {
+          await firestoreSetDoc(env, 'settings', 'general', { aboutText: text });
+        }
+        await callTelegramApi(env, 'sendMessage', {
+          chat_id: chatId,
+          text: '✅ تم تحديث النبذة التعريفية في الإعدادات.',
+          reply_markup: BASEET_BOTTOM_KEYBOARD,
+        });
         return jsonResponse(200, { ok: true });
       }
       if (activeMode === 'article') {
@@ -2605,6 +2628,13 @@ async function handleTelegramWebhook(request, env) {
         await firestoreDeleteDoc(env, 'bot_drafts', `mode_${chatId}`).catch(() => {});
       } else if (activeMode === 'service') {
         draftType = 'service';
+        await firestoreDeleteDoc(env, 'bot_drafts', `mode_${chatId}`).catch(() => {});
+      } else if (activeMode.startsWith('add_repo:')) {
+        const repoName = activeMode.split(':')[1];
+        previousDraft = {
+          slug: sanitizeBotSlug(repoName),
+          githubLink: `https://github.com/${GITHUB_USERNAME}/${repoName}`,
+        };
         await firestoreDeleteDoc(env, 'bot_drafts', `mode_${chatId}`).catch(() => {});
       } else if (activeMode.startsWith('edit_project:')) {
         const projId = activeMode.split(':')[1];
@@ -2711,6 +2741,12 @@ async function handleTelegramWebhook(request, env) {
     return jsonResponse(200, { ok: true });
   } catch (err) {
     console.error('Telegram webhook error:', err);
+    if (update?.callback_query?.id) {
+      await callTelegramApi(env, 'answerCallbackQuery', {
+        callback_query_id: update.callback_query.id,
+        text: 'حدث خطأ أثناء التنفيذ',
+      }).catch(() => {});
+    }
     await callTelegramApi(env, 'sendMessage', {
       chat_id: chatId,
       text: `⚠️ حصل خطأ أثناء المعالجة: ${err.message || 'خطأ غير متوقع'}`,
