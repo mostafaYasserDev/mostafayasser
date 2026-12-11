@@ -348,7 +348,7 @@ test('bottom menu stats and rebuild buttons work cleanly', async () => {
     new Request(`${SITE}/api/telegram-webhook`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Telegram-Bot-Api-Secret-Token': 'hook-secret' },
-      body: JSON.stringify({ message: { chat: { id: 1331044953 }, text: '📊 إحصائيات الموقع' } }),
+      body: JSON.stringify({ message: { chat: { id: 1331044953 }, text: '📊 الإحصائيات' } }),
     }),
     baseEnv,
     {}
@@ -417,4 +417,29 @@ test('escapes <, >, and & inside Telegram HTML messages', async () => {
   assert.equal(res.status, 200);
   const tgMsg = JSON.parse(calls.find((c) => c.url.includes('/sendMessage')).init.body);
   assert.match(tgMsg.text, /App &lt;script&gt; &amp; UI/);
+});
+
+test('full admin panel hub buttons work for articles, services, messages, donations, and settings', async () => {
+  for (const [btnText, expectedMatch] of [
+    ['🌳 المشاريع', /إدارة المشاريع/],
+    ['📜 المقالات', /إدارة المقالات/],
+    ['🌿 الخدمات', /إدارة الخدمات/],
+    ['📬 الرسائل والآراء', /صندوق الوارد/],
+    ['💖 طرق الدعم', /وسائل دعم|وسائل الدعم/],
+    ['⚙️ الإعدادات والبناء', /الإعدادات وإعادة البناء/],
+  ]) {
+    reset();
+    const res = await worker.fetch(
+      new Request(`${SITE}/api/telegram-webhook`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Telegram-Bot-Api-Secret-Token': 'hook-secret' },
+        body: JSON.stringify({ message: { chat: { id: 1331044953 }, text: btnText } }),
+      }),
+      baseEnv,
+      {}
+    );
+    assert.equal(res.status, 200);
+    const tgMsg = JSON.parse(calls.find((c) => c.url.includes('/sendMessage')).init.body);
+    assert.match(tgMsg.text, expectedMatch);
+  }
 });

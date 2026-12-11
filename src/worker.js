@@ -964,14 +964,25 @@ const GITHUB_USERNAME = 'mostafaYasserDev';
 
 const BASEET_BOTTOM_KEYBOARD = {
   keyboard: [
-    [{ text: '➕ مشروع جديد' }, { text: '🔍 فحص GitHub' }],
-    [{ text: '📂 مشاريعي' }, { text: '📰 مقال جديد' }],
-    [{ text: '📊 إحصائيات الموقع' }, { text: '🚀 إعادة بناء الموقع' }],
+    [{ text: '🌳 المشاريع' }, { text: '📜 المقالات' }],
+    [{ text: '🌿 الخدمات' }, { text: '📬 الرسائل والآراء' }],
+    [{ text: '💖 طرق الدعم' }, { text: '⚙️ الإعدادات والبناء' }],
+    [{ text: '🔍 فحص GitHub' }, { text: '📊 الإحصائيات' }],
   ],
   resize_keyboard: true,
   is_persistent: true,
-  input_field_placeholder: 'ابعت نص أو Voice أو اختر من الأزرار...',
+  input_field_placeholder: 'اختر قسماً أو ابعت نص / Voice / صورة...',
 };
+
+const SERVICE_STYLE_PROMPT = `أنت "بسيط"، مساعد شخصي للمطور مصطفى ياسر (جذع).
+مهمتك تحويل كلام مصطفى (نص أو تفريغ رسالة صوتية) إلى بيانات خدمة برمجية/استشارية جاهزة للنشر في موقعه، بأسلوبه الصادق والواضح.
+
+أعد JSON فقط (بدون Markdown أو \`\`\`) بالبنية التالية:
+{
+  "title": "عنوان واضح للخدمة",
+  "slug": "english-kebab-case-slug",
+  "description": "<p>وصف واضح للخدمة وما يحصل عليه العميل في فقرة أو فقرتين.</p>"
+}`;
 
 function escapeTelegramHtml(value) {
   return String(value || '')
@@ -1191,13 +1202,36 @@ async function upsertArticleInFirestore(env, articleData) {
   }
 
   const existing = await firestoreListDocs(env, 'articles', 200);
-  const match = existing.find((item) => item.slug === slug);
+  const match = existing.find((item) => item.slug === slug || (articleData.id && item.id === articleData.id));
   if (match) {
     await firestorePatchDoc(env, 'articles', match.id, payload);
     return { id: match.id, slug, action: 'updated' };
   }
 
   const id = await firestoreCreateDoc(env, 'articles', payload);
+  return { id, slug, action: 'created' };
+}
+
+async function upsertServiceInFirestore(env, serviceData) {
+  const slug = sanitizeBotSlug(serviceData.slug || serviceData.title);
+  if (!slug) throw new Error('Missing valid service slug.');
+
+  const payload = {
+    title: String(serviceData.title || '').trim(),
+    slug,
+    description: String(serviceData.description || '').trim(),
+    featured: Boolean(serviceData.featured),
+    status: 'published',
+  };
+
+  const existing = await firestoreListDocs(env, 'services', 200);
+  const match = existing.find((item) => item.slug === slug || (serviceData.id && item.id === serviceData.id));
+  if (match) {
+    await firestorePatchDoc(env, 'services', match.id, payload);
+    return { id: match.id, slug, action: 'updated' };
+  }
+
+  const id = await firestoreCreateDoc(env, 'services', payload);
   return { id, slug, action: 'created' };
 }
 
@@ -1621,6 +1655,250 @@ async function sendPendingReviews(env, chatId) {
   }
 }
 
+async function formatServiceWithGemini(env, { text, voice, previousDraft } = {}) {
+  if (!env?.GEMINI_API_KEY) {
+    const lines = String(text || '').split('\n').map((l) => l.trim()).filter(Boolean);
+    const title = lines[0]?.slice(0, 80) || 'خدمة جديدة';
+    const body = lines.slice(1).join(' ') || title;
+    return {
+      title,
+      slug: sanitizeBotSlug(title) || `service-${Date.now()}`,
+      description: `<p>${body}</p>`,
+    };
+  }
+
+  const parts = [{ text: SERVICE_STYLE_PROMPT }];
+  if (previousDraft) {
+    parts.push({ text: `هذه المسودة السابقة للخدمة:\n${JSON.stringify(previousDraft)}` });
+  }
+  if (text) parts.push({ text: `نص مصطفى:\n${text}` });
+  if (voice) {
+    parts.push({ inline_data: { mime_type: voice.mimeType, data: voice.base64 } });
+    parts.push({ text: 'فرّغ الرسالة الصوتية وحوّلها إلى بيانات الخدمة المطلوبة باللغة العربية بأسلوب مصطفى.' });
+  }
+
+  const res = await fetchWithTimeout(
+    `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(env.GEMINI_API_KEY)}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{ role: 'user', parts }],
+        generationConfig: { temperature: 0.4, responseMimeType: 'application/json' },
+      }),
+    },
+    BOT_TIMEOUT_MS
+  );
+  if (!res.ok) throw new Error(`Gemini API failed: ${res.status}`);
+  const result = await res.json();
+  const rawText = result?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+  const cleaned = rawText.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+  const parsed = JSON.parse(cleaned);
+  return {
+    title: String(parsed.title || '').trim(),
+    slug: sanitizeBotSlug(parsed.slug || parsed.title),
+    description: String(parsed.description || '').trim(),
+  };
+}
+
+function formatServicePreviewMessage(draft) {
+  const plain = String(draft.description || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+  return [
+    `🌿 <b>معاينة الخدمة من بسيط</b>`,
+    ``,
+    `<b>العنوان:</b> ${escapeTelegramHtml(draft.title)}`,
+    `<b>الرابط (Slug):</b> <code>${escapeTelegramHtml(draft.slug)}</code>`,
+    ``,
+    `<b>الوصف:</b>\n${escapeTelegramHtml(plain.slice(0, 800))}${plain.length > 800 ? '...' : ''}`,
+    ``,
+    `<i>لو حابب تعدّل أي حاجة، اعمل Reply على الرسالة دي.</i>`,
+  ].join('\n');
+}
+
+async function sendArticlesPage(env, chatId, offset = 0, editMessageId = null) {
+  const all = await firestoreListDocs(env, 'articles', 200);
+  const published = all
+    .filter((a) => !a.status || a.status === 'published')
+    .sort((a, b) => String(b.publishDate || b.updatedAt || b.createdAt || '').localeCompare(String(a.publishDate || a.updatedAt || a.createdAt || '')));
+
+  if (published.length === 0) {
+    await callTelegramApi(env, 'sendMessage', { chat_id: chatId, text: '📜 لا توجد مقالات منشورة حالياً.' });
+    return;
+  }
+
+  const pageSize = 4;
+  const safeOffset = Math.max(0, Math.min(offset, Math.max(0, published.length - 1)));
+  const slice = published.slice(safeOffset, safeOffset + pageSize);
+  const lines = [
+    `📜 <b>المقالات المنشورة (${published.length})</b> — صفحة ${Math.floor(safeOffset / pageSize) + 1}:`,
+    ``,
+    ...slice.map((a, i) => `${safeOffset + i + 1}. <b>${escapeTelegramHtml(a.title)}</b>\n   <code>/${escapeTelegramHtml(a.slug || a.id)}</code>`),
+  ];
+  const keyboard = slice.map((a) => [
+    { text: `✏️ تعديل: ${String(a.title).slice(0, 16)}`, callback_data: `edit_art:${a.id}` },
+    { text: '🙈 أرشفة', callback_data: `archive_art:${a.id}` },
+    { text: '🗑️ حذف', callback_data: `delete_art:${a.id}` },
+  ]);
+  const nav = [];
+  if (safeOffset > 0) nav.push({ text: '⬅️ السابق', callback_data: `art_page:${Math.max(0, safeOffset - pageSize)}` });
+  if (safeOffset + pageSize < published.length) nav.push({ text: 'التالي ➡️', callback_data: `art_page:${safeOffset + pageSize}` });
+  if (nav.length > 0) keyboard.push(nav);
+
+  const payload = { chat_id: chatId, parse_mode: 'HTML', text: lines.join('\n'), reply_markup: { inline_keyboard: keyboard } };
+  if (editMessageId) await callTelegramApi(env, 'editMessageText', { ...payload, message_id: editMessageId });
+  else await callTelegramApi(env, 'sendMessage', payload);
+}
+
+async function sendServicesPage(env, chatId, offset = 0, editMessageId = null) {
+  const all = await firestoreListDocs(env, 'services', 200);
+  const published = all
+    .filter((s) => !s.status || s.status === 'published')
+    .sort((a, b) => String(b.updatedAt || b.createdAt || '').localeCompare(String(a.updatedAt || a.createdAt || '')));
+
+  if (published.length === 0) {
+    await callTelegramApi(env, 'sendMessage', { chat_id: chatId, text: '🌿 لا توجد خدمات منشورة حالياً.' });
+    return;
+  }
+
+  const pageSize = 4;
+  const safeOffset = Math.max(0, Math.min(offset, Math.max(0, published.length - 1)));
+  const slice = published.slice(safeOffset, safeOffset + pageSize);
+  const lines = [
+    `🌿 <b>الخدمات المنشورة (${published.length})</b> — صفحة ${Math.floor(safeOffset / pageSize) + 1}:`,
+    ``,
+    ...slice.map((s, i) => `${safeOffset + i + 1}. ${s.featured ? '⭐ ' : ''}<b>${escapeTelegramHtml(s.title)}</b>\n   <code>/${escapeTelegramHtml(s.slug || s.id)}</code>`),
+  ];
+  const keyboard = slice.map((s) => [
+    {
+      text: s.featured ? `☆ إلغاء تمييز: ${String(s.title).slice(0, 14)}` : `⭐ تمييز: ${String(s.title).slice(0, 16)}`,
+      callback_data: `toggle_srv_featured:${s.id}`,
+    },
+    { text: '✏️ تعديل', callback_data: `edit_srv:${s.id}` },
+    { text: '🙈 أرشفة', callback_data: `archive_srv:${s.id}` },
+  ]);
+  const nav = [];
+  if (safeOffset > 0) nav.push({ text: '⬅️ السابق', callback_data: `srv_page:${Math.max(0, safeOffset - pageSize)}` });
+  if (safeOffset + pageSize < published.length) nav.push({ text: 'التالي ➡️', callback_data: `srv_page:${safeOffset + pageSize}` });
+  if (nav.length > 0) keyboard.push(nav);
+
+  const payload = { chat_id: chatId, parse_mode: 'HTML', text: lines.join('\n'), reply_markup: { inline_keyboard: keyboard } };
+  if (editMessageId) await callTelegramApi(env, 'editMessageText', { ...payload, message_id: editMessageId });
+  else await callTelegramApi(env, 'sendMessage', payload);
+}
+
+async function sendMessagesPage(env, chatId, onlyUnread = true) {
+  const all = await firestoreListDocs(env, 'messages', 200).catch(() => []);
+  const filtered = all
+    .filter((m) => (onlyUnread ? m.read === false : true))
+    .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))
+    .slice(0, 5);
+
+  if (filtered.length === 0) {
+    await callTelegramApi(env, 'sendMessage', {
+      chat_id: chatId,
+      text: onlyUnread ? '📬 لا توجد رسائل غير مقروءة حالياً.' : '📬 صندوق الوارد فارغ.',
+    });
+    return;
+  }
+
+  for (const m of filtered) {
+    await callTelegramApi(env, 'sendMessage', {
+      chat_id: chatId,
+      parse_mode: 'HTML',
+      text: [
+        `📬 <b>رسالة ${m.read === false ? 'جديدة' : 'مقروءة'}</b>`,
+        `<b>من:</b> ${escapeTelegramHtml(m.name || 'زائر')} (${escapeTelegramHtml(m.email || '-')})`,
+        ``,
+        escapeTelegramHtml(String(m.message || '').slice(0, 800)),
+      ].join('\n'),
+      reply_markup: {
+        inline_keyboard: [
+          [
+            ...(m.read === false ? [{ text: '✅ تمييز كمقروء', callback_data: `read_msg:${m.id}` }] : []),
+            { text: '🗑️ حذف', callback_data: `del_msg:${m.id}` },
+          ],
+        ],
+      },
+    });
+  }
+}
+
+async function sendDonationsList(env, chatId) {
+  const all = await firestoreListDocs(env, 'donations', 100).catch(() => []);
+  if (all.length === 0) {
+    await callTelegramApi(env, 'sendMessage', {
+      chat_id: chatId,
+      text: '💖 لا توجد وسائل دعم مضافة حالياً.',
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: '➕ إضافة وسيلة دعم', callback_data: 'new_don_prompt:0' }],
+          [{ text: '💡 اقتراحات الزوار', callback_data: 'list_sugg:0' }],
+        ],
+      },
+    });
+    return;
+  }
+
+  const lines = [
+    `💖 <b>وسائل الدعم (${all.length})</b>:`,
+    ``,
+    ...all.map((d, i) => `${i + 1}. ${d.active ? '✅' : '⏸️'} <b>${escapeTelegramHtml(d.title)}</b> — ${escapeTelegramHtml(d.url || '')}`),
+  ];
+  const keyboard = all.slice(0, 6).map((d) => [
+    { text: d.active ? `⏸️ تعطيل: ${String(d.title).slice(0, 14)}` : `▶️ تفعيل: ${String(d.title).slice(0, 14)}`, callback_data: `toggle_don:${d.id}` },
+    { text: '🗑️ حذف', callback_data: `del_don:${d.id}` },
+  ]);
+  keyboard.push([
+    { text: '➕ إضافة وسيلة دعم', callback_data: 'new_don_prompt:0' },
+    { text: '💡 اقتراحات الزوار', callback_data: 'list_sugg:0' },
+  ]);
+
+  await callTelegramApi(env, 'sendMessage', {
+    chat_id: chatId,
+    parse_mode: 'HTML',
+    text: lines.join('\n'),
+    reply_markup: { inline_keyboard: keyboard },
+  });
+}
+
+async function sendDonationSuggestions(env, chatId) {
+  const all = await firestoreListDocs(env, 'donation_suggestions', 50).catch(() => []);
+  if (all.length === 0) {
+    await callTelegramApi(env, 'sendMessage', { chat_id: chatId, text: '💡 لا توجد اقتراحات دعم من الزوار حالياً.' });
+    return;
+  }
+  for (const s of all.slice(0, 5)) {
+    await callTelegramApi(env, 'sendMessage', {
+      chat_id: chatId,
+      parse_mode: 'HTML',
+      text: `💡 <b>اقتراح دعم من ${escapeTelegramHtml(s.name || 'فاعل خير')}</b>\n\n${escapeTelegramHtml(s.message || '')}`,
+      reply_markup: {
+        inline_keyboard: [[{ text: '🗑️ حذف الاقتراح', callback_data: `del_sugg:${s.id}` }]],
+      },
+    });
+  }
+}
+
+async function sendSettingsHub(env, chatId) {
+  const general = await firestoreGetDoc(env, 'settings', 'general').catch(() => null);
+  const bio = general?.aboutText || general?.bio || 'غير مضبوطة في settings/general';
+  await callTelegramApi(env, 'sendMessage', {
+    chat_id: chatId,
+    parse_mode: 'HTML',
+    text: [
+      `⚙️ <b>الإعدادات وإعادة البناء</b>`,
+      ``,
+      `<b>النبذة الحالية:</b>\n${escapeTelegramHtml(String(bio).slice(0, 300))}${String(bio).length > 300 ? '...' : ''}`,
+    ].join('\n'),
+    reply_markup: {
+      inline_keyboard: [
+        [{ text: '🚀 إعادة بناء الموقع الآن', callback_data: 'trigger_rebuild:0' }],
+        [{ text: '✏️ تعديل النبذة التعريفية', callback_data: 'edit_bio:0' }],
+      ],
+    },
+  });
+}
+
 async function runGitHubRepoCheck(env, chatId, { manual = false } = {}) {
   const headers = {
     'User-Agent': 'Baseet-Jidhe-Portfolio-Bot',
@@ -1713,7 +1991,7 @@ async function handleTelegramCallback(env, callbackQuery) {
     return;
   }
 
-  if (action === 'publish' || action === 'publish_featured' || action === 'publish_article') {
+  if (action === 'publish' || action === 'publish_featured' || action === 'publish_article' || action === 'publish_service' || action === 'publish_service_featured') {
     const draft = await firestoreGetDoc(env, 'bot_drafts', target);
     if (!draft || !draft.draftJson) {
       await callTelegramApi(env, 'answerCallbackQuery', {
@@ -1726,9 +2004,13 @@ async function handleTelegramCallback(env, callbackQuery) {
 
     const parsed = JSON.parse(draft.draftJson);
     const isArticle = action === 'publish_article' || draft.draftType === 'article';
+    const isService = action === 'publish_service' || action === 'publish_service_featured' || draft.draftType === 'service';
     let result;
     if (isArticle) {
       result = await upsertArticleInFirestore(env, parsed);
+    } else if (isService) {
+      parsed.featured = action === 'publish_service_featured';
+      result = await upsertServiceInFirestore(env, parsed);
     } else {
       parsed.featured = action === 'publish_featured';
       result = await upsertProjectInFirestore(env, parsed);
@@ -1743,8 +2025,8 @@ async function handleTelegramCallback(env, callbackQuery) {
     });
 
     const siteUrl = env.SITE_URL || 'https://mostafayasser.online';
-    const pathSegment = isArticle ? 'article' : 'project';
-    const label = isArticle ? 'المقال' : 'المشروع';
+    const pathSegment = isArticle ? 'article' : isService ? 'service' : 'project';
+    const label = isArticle ? 'المقال' : isService ? 'الخدمة' : 'المشروع';
     await callTelegramApi(env, 'editMessageText', {
       chat_id: chatId,
       message_id: messageId,
@@ -1854,6 +2136,200 @@ async function handleTelegramCallback(env, callbackQuery) {
     return;
   }
 
+  if (action === 'new_proj_prompt') {
+    await firestoreSetDoc(env, 'bot_drafts', `mode_${chatId}`, { mode: 'project', status: 'mode' }).catch(() => {});
+    await callTelegramApi(env, 'answerCallbackQuery', { callback_query_id: callbackQuery.id });
+    await callTelegramApi(env, 'sendMessage', {
+      chat_id: chatId,
+      text: '🎙️ جاهز! ابعتلي نص أو Voice أو صورة مع وصف للمشروع الجديد (أو حوّل منشور من قناتك).',
+    });
+    return;
+  }
+
+  if (action === 'list_projs') {
+    await callTelegramApi(env, 'answerCallbackQuery', { callback_query_id: callbackQuery.id });
+    await sendProjectsPage(env, chatId, 0);
+    return;
+  }
+
+  if (action === 'check_gh') {
+    await callTelegramApi(env, 'answerCallbackQuery', { callback_query_id: callbackQuery.id });
+    await runGitHubRepoCheck(env, chatId, { manual: true });
+    return;
+  }
+
+  if (action === 'new_art_prompt') {
+    await firestoreSetDoc(env, 'bot_drafts', `mode_${chatId}`, { mode: 'article', status: 'mode' }).catch(() => {});
+    await callTelegramApi(env, 'answerCallbackQuery', { callback_query_id: callbackQuery.id });
+    await callTelegramApi(env, 'sendMessage', {
+      chat_id: chatId,
+      text: '📝 جاهز! ابعتلي فكرة المقال أو Voice أو صورة غلاف مع النص، وهجهزلك مسودة مقال بأسلوبك.',
+    });
+    return;
+  }
+
+  if (action === 'list_arts' || action === 'art_page') {
+    await callTelegramApi(env, 'answerCallbackQuery', { callback_query_id: callbackQuery.id });
+    await sendArticlesPage(env, chatId, action === 'art_page' ? Number(target) || 0 : 0, action === 'art_page' ? messageId : null);
+    return;
+  }
+
+  if (action === 'edit_art') {
+    const art = await firestoreGetDoc(env, 'articles', target);
+    await firestoreSetDoc(env, 'bot_drafts', `mode_${chatId}`, { mode: `edit_article:${target}`, status: 'mode' });
+    await callTelegramApi(env, 'answerCallbackQuery', { callback_query_id: callbackQuery.id });
+    await callTelegramApi(env, 'sendMessage', {
+      chat_id: chatId,
+      parse_mode: 'HTML',
+      text: `✏️ أرسل الآن التعديل المطلوب (نص، Voice، أو صورة غلاف جديدة) لمقال <b>${escapeTelegramHtml(art?.title || target)}</b>.`,
+    });
+    return;
+  }
+
+  if (action === 'archive_art') {
+    await firestorePatchDoc(env, 'articles', target, { status: 'archived' });
+    await callTelegramApi(env, 'answerCallbackQuery', { callback_query_id: callbackQuery.id, text: '🙈 تمت أرشفة المقال' });
+    await sendArticlesPage(env, chatId, 0, messageId);
+    return;
+  }
+
+  if (action === 'delete_art') {
+    await firestoreDeleteDoc(env, 'articles', target);
+    await callTelegramApi(env, 'answerCallbackQuery', { callback_query_id: callbackQuery.id, text: '🗑️ تم حذف المقال' });
+    await sendArticlesPage(env, chatId, 0, messageId);
+    return;
+  }
+
+  if (action === 'new_srv_prompt') {
+    await firestoreSetDoc(env, 'bot_drafts', `mode_${chatId}`, { mode: 'service', status: 'mode' }).catch(() => {});
+    await callTelegramApi(env, 'answerCallbackQuery', { callback_query_id: callbackQuery.id });
+    await callTelegramApi(env, 'sendMessage', {
+      chat_id: chatId,
+      text: '🌿 جاهز! ابعتلي اسم ووصف الخدمة أو رسالة Voice وهنسقها فوراً.',
+    });
+    return;
+  }
+
+  if (action === 'list_srvs' || action === 'srv_page') {
+    await callTelegramApi(env, 'answerCallbackQuery', { callback_query_id: callbackQuery.id });
+    await sendServicesPage(env, chatId, action === 'srv_page' ? Number(target) || 0 : 0, action === 'srv_page' ? messageId : null);
+    return;
+  }
+
+  if (action === 'toggle_srv_featured') {
+    const srv = await firestoreGetDoc(env, 'services', target);
+    if (srv) {
+      await firestorePatchDoc(env, 'services', target, { featured: !srv.featured });
+      await callTelegramApi(env, 'answerCallbackQuery', {
+        callback_query_id: callbackQuery.id,
+        text: !srv.featured ? '⭐ تم تمييز الخدمة' : 'تم إلغاء التمييز',
+      });
+      await sendServicesPage(env, chatId, 0, messageId);
+    }
+    return;
+  }
+
+  if (action === 'edit_srv') {
+    const srv = await firestoreGetDoc(env, 'services', target);
+    await firestoreSetDoc(env, 'bot_drafts', `mode_${chatId}`, { mode: `edit_service:${target}`, status: 'mode' });
+    await callTelegramApi(env, 'answerCallbackQuery', { callback_query_id: callbackQuery.id });
+    await callTelegramApi(env, 'sendMessage', {
+      chat_id: chatId,
+      parse_mode: 'HTML',
+      text: `✏️ أرسل الآن التعديل المطلوب (نص أو Voice) لخدمة <b>${escapeTelegramHtml(srv?.title || target)}</b>.`,
+    });
+    return;
+  }
+
+  if (action === 'archive_srv') {
+    await firestorePatchDoc(env, 'services', target, { status: 'archived', featured: false });
+    await callTelegramApi(env, 'answerCallbackQuery', { callback_query_id: callbackQuery.id, text: '🙈 تمت أرشفة الخدمة' });
+    await sendServicesPage(env, chatId, 0, messageId);
+    return;
+  }
+
+  if (action === 'list_msgs') {
+    await callTelegramApi(env, 'answerCallbackQuery', { callback_query_id: callbackQuery.id });
+    await sendMessagesPage(env, chatId, target === 'unread');
+    return;
+  }
+
+  if (action === 'read_msg') {
+    await firestorePatchDoc(env, 'messages', target, { read: true });
+    await callTelegramApi(env, 'answerCallbackQuery', { callback_query_id: callbackQuery.id, text: '✅ تم التمييز كمقروء' });
+    await callTelegramApi(env, 'editMessageText', { chat_id: chatId, message_id: messageId, text: '✅ تم تمييز الرسالة كمقروءة.' });
+    return;
+  }
+
+  if (action === 'del_msg') {
+    await firestoreDeleteDoc(env, 'messages', target);
+    await callTelegramApi(env, 'answerCallbackQuery', { callback_query_id: callbackQuery.id, text: '🗑️ تم حذف الرسالة' });
+    await callTelegramApi(env, 'editMessageText', { chat_id: chatId, message_id: messageId, text: '🗑️ تم حذف الرسالة.' });
+    return;
+  }
+
+  if (action === 'toggle_don') {
+    const don = await firestoreGetDoc(env, 'donations', target);
+    if (don) {
+      await firestorePatchDoc(env, 'donations', target, { active: !don.active });
+      await callTelegramApi(env, 'answerCallbackQuery', {
+        callback_query_id: callbackQuery.id,
+        text: !don.active ? '▶️ تم تفعيل وسيلة الدعم' : '⏸️ تم تعطيل وسيلة الدعم',
+      });
+      await sendDonationsList(env, chatId);
+    }
+    return;
+  }
+
+  if (action === 'del_don') {
+    await firestoreDeleteDoc(env, 'donations', target);
+    await callTelegramApi(env, 'answerCallbackQuery', { callback_query_id: callbackQuery.id, text: '🗑️ تم الحذف' });
+    await sendDonationsList(env, chatId);
+    return;
+  }
+
+  if (action === 'new_don_prompt') {
+    await firestoreSetDoc(env, 'bot_drafts', `mode_${chatId}`, { mode: 'new_donation', status: 'mode' }).catch(() => {});
+    await callTelegramApi(env, 'answerCallbackQuery', { callback_query_id: callbackQuery.id });
+    await callTelegramApi(env, 'sendMessage', {
+      chat_id: chatId,
+      text: '💖 أرسل وسيلة الدعم الجديدة بهذا الشكل:\nالاسم | الرابط | وصف قصير (اختياري)\nمثال: PayPal | https://paypal.me/mostafa | دعم سريع',
+    });
+    return;
+  }
+
+  if (action === 'list_sugg') {
+    await callTelegramApi(env, 'answerCallbackQuery', { callback_query_id: callbackQuery.id });
+    await sendDonationSuggestions(env, chatId);
+    return;
+  }
+
+  if (action === 'del_sugg') {
+    await firestoreDeleteDoc(env, 'donation_suggestions', target);
+    await callTelegramApi(env, 'answerCallbackQuery', { callback_query_id: callbackQuery.id, text: '🗑️ تم حذف الاقتراح' });
+    await callTelegramApi(env, 'editMessageText', { chat_id: chatId, message_id: messageId, text: '🗑️ تم حذف الاقتراح.' });
+    return;
+  }
+
+  if (action === 'trigger_rebuild') {
+    const deploy = await triggerDeployHook(env);
+    await callTelegramApi(env, 'answerCallbackQuery', {
+      callback_query_id: callbackQuery.id,
+      text: deploy.triggered ? '🚀 تم إطلاق إعادة البناء!' : '⚠️ تعذر إطلاق إعادة البناء',
+    });
+    return;
+  }
+
+  if (action === 'edit_bio') {
+    await firestoreSetDoc(env, 'bot_drafts', `mode_${chatId}`, { mode: 'edit_bio', status: 'mode' }).catch(() => {});
+    await callTelegramApi(env, 'answerCallbackQuery', { callback_query_id: callbackQuery.id });
+    await callTelegramApi(env, 'sendMessage', {
+      chat_id: chatId,
+      text: '✏️ أرسل الآن النص الجديد للنبذة التعريفية للموقع.',
+    });
+    return;
+  }
+
   if (action === 'ignore_repo') {
     await firestoreCreateDoc(env, 'ignored_repos', { name: target });
     await callTelegramApi(env, 'answerCallbackQuery', {
@@ -1925,15 +2401,98 @@ async function handleTelegramWebhook(request, env) {
         chat_id: chatId,
         parse_mode: 'HTML',
         text: [
-          `🌸 أهلاً يا مصطفى! أنا <b>بسيط</b>، مساعدك الذكي لإدارة موقع <b>جذع</b> من تليجرام.`,
+          `🌸 أهلاً يا مصطفى! أنا <b>بسيط</b> — لوحة التحكم الكاملة لموقع <b>جذع</b> من تليجرام.`,
           ``,
-          `تقدر تستخدم الأزرار بالأسفل أو تبعتلي مباشرة:`,
-          `• <b>رسالة نصية</b> أو منشور محوّل من <b>@mostafaYasserDev</b>`,
-          `• <b>رسالة صوتية (Voice)</b> تحكي فيها عن المشروع أو المقال`,
-          `• <b>صورة مع وصف</b> لإضافتها كغلاف تلقائياً`,
+          `استخدم القائمة أسفل حقل الإدخال لإدارة:`,
+          `🌳 المشاريع • 📜 المقالات • 🌿 الخدمات`,
+          `📬 الرسائل والآراء • 💖 طرق الدعم • ⚙️ الإعدادات والبناء`,
+          ``,
+          `أو ابعتلي مباشرةً نص / Voice / صورة / منشور من <b>@mostafaYasserDev</b> لإضافته كمشروع فوراً.`,
         ].join('\n'),
         reply_markup: BASEET_BOTTOM_KEYBOARD,
       });
+      return jsonResponse(200, { ok: true });
+    }
+
+    if (text === '🌳 المشاريع') {
+      await firestoreDeleteDoc(env, 'bot_drafts', `mode_${chatId}`).catch(() => {});
+      await callTelegramApi(env, 'sendMessage', {
+        chat_id: chatId,
+        text: '🌳 إدارة المشاريع — اختر ما تريد:',
+        reply_markup: {
+          inline_keyboard: [
+            [
+              { text: '➕ مشروع جديد', callback_data: 'new_proj_prompt:0' },
+              { text: '📂 قائمة المشاريع', callback_data: 'list_projs:0' },
+            ],
+            [{ text: '🔍 فحص مستودعات GitHub', callback_data: 'check_gh:0' }],
+          ],
+        },
+      });
+      return jsonResponse(200, { ok: true });
+    }
+
+    if (text === '📜 المقالات' || text === '/articles') {
+      await firestoreDeleteDoc(env, 'bot_drafts', `mode_${chatId}`).catch(() => {});
+      await callTelegramApi(env, 'sendMessage', {
+        chat_id: chatId,
+        text: '📜 إدارة المقالات — اختر ما تريد:',
+        reply_markup: {
+          inline_keyboard: [
+            [
+              { text: '➕ مقال جديد', callback_data: 'new_art_prompt:0' },
+              { text: '📋 قائمة المقالات', callback_data: 'list_arts:0' },
+            ],
+          ],
+        },
+      });
+      return jsonResponse(200, { ok: true });
+    }
+
+    if (text === '🌿 الخدمات' || text === '/services') {
+      await firestoreDeleteDoc(env, 'bot_drafts', `mode_${chatId}`).catch(() => {});
+      await callTelegramApi(env, 'sendMessage', {
+        chat_id: chatId,
+        text: '🌿 إدارة الخدمات — اختر ما تريد:',
+        reply_markup: {
+          inline_keyboard: [
+            [
+              { text: '➕ خدمة جديدة', callback_data: 'new_srv_prompt:0' },
+              { text: '📋 قائمة الخدمات', callback_data: 'list_srvs:0' },
+            ],
+          ],
+        },
+      });
+      return jsonResponse(200, { ok: true });
+    }
+
+    if (text === '📬 الرسائل والآراء') {
+      await firestoreDeleteDoc(env, 'bot_drafts', `mode_${chatId}`).catch(() => {});
+      await callTelegramApi(env, 'sendMessage', {
+        chat_id: chatId,
+        text: '📬 صندوق الوارد وآراء العملاء — اختر ما تريد:',
+        reply_markup: {
+          inline_keyboard: [
+            [
+              { text: '📩 رسائل غير مقروءة', callback_data: 'list_msgs:unread' },
+              { text: '📬 كل الرسائل', callback_data: 'list_msgs:all' },
+            ],
+            [{ text: '💬 آراء بانتظار الموافقة', callback_data: 'review_pending:0' }],
+          ],
+        },
+      });
+      return jsonResponse(200, { ok: true });
+    }
+
+    if (text === '💖 طرق الدعم') {
+      await firestoreDeleteDoc(env, 'bot_drafts', `mode_${chatId}`).catch(() => {});
+      await sendDonationsList(env, chatId);
+      return jsonResponse(200, { ok: true });
+    }
+
+    if (text === '⚙️ الإعدادات والبناء') {
+      await firestoreDeleteDoc(env, 'bot_drafts', `mode_${chatId}`).catch(() => {});
+      await sendSettingsHub(env, chatId);
       return jsonResponse(200, { ok: true });
     }
 
@@ -1969,7 +2528,7 @@ async function handleTelegramWebhook(request, env) {
       return jsonResponse(200, { ok: true });
     }
 
-    if (text === '/stats' || text === '📊 إحصائيات الموقع') {
+    if (text === '/stats' || text === '📊 إحصائيات الموقع' || text === '📊 الإحصائيات') {
       await firestoreDeleteDoc(env, 'bot_drafts', `mode_${chatId}`).catch(() => {});
       await sendSiteStats(env, chatId);
       return jsonResponse(200, { ok: true });
@@ -2003,13 +2562,49 @@ async function handleTelegramWebhook(request, env) {
 
     if (!previousDraft) {
       const modeDoc = await firestoreGetDoc(env, 'bot_drafts', `mode_${chatId}`).catch(() => null);
-      if (modeDoc?.mode === 'article') {
+      const activeMode = String(modeDoc?.mode || '');
+      if (activeMode === 'new_donation' && text) {
+        await firestoreDeleteDoc(env, 'bot_drafts', `mode_${chatId}`).catch(() => {});
+        const [dTitle = '', dUrl = '', dDesc = ''] = text.split('|').map((s) => s.trim());
+        if (!dTitle || !dUrl) {
+          await callTelegramApi(env, 'sendMessage', {
+            chat_id: chatId,
+            text: '⚠️ يرجى إرسالها بالصيغة: الاسم | الرابط | وصف اختياري',
+          });
+          return jsonResponse(200, { ok: true });
+        }
+        await firestoreCreateDoc(env, 'donations', { title: dTitle, url: dUrl, description: dDesc, icon: '💖', active: true });
+        await callTelegramApi(env, 'sendMessage', { chat_id: chatId, text: `✅ تمت إضافة وسيلة الدعم "${dTitle}" وتفعيلها.` });
+        return jsonResponse(200, { ok: true });
+      }
+      if (activeMode === 'edit_bio' && text) {
+        await firestoreDeleteDoc(env, 'bot_drafts', `mode_${chatId}`).catch(() => {});
+        await firestoreSetDoc(env, 'settings', 'general', { aboutText: text });
+        await callTelegramApi(env, 'sendMessage', { chat_id: chatId, text: '✅ تم تحديث النبذة التعريفية في الإعدادات.' });
+        return jsonResponse(200, { ok: true });
+      }
+      if (activeMode === 'article') {
         draftType = 'article';
         await firestoreDeleteDoc(env, 'bot_drafts', `mode_${chatId}`).catch(() => {});
-      } else if (modeDoc?.mode && String(modeDoc.mode).startsWith('edit_project:')) {
-        const projId = String(modeDoc.mode).split(':')[1];
+      } else if (activeMode === 'service') {
+        draftType = 'service';
+        await firestoreDeleteDoc(env, 'bot_drafts', `mode_${chatId}`).catch(() => {});
+      } else if (activeMode.startsWith('edit_project:')) {
+        const projId = activeMode.split(':')[1];
         const existingProj = await firestoreGetDoc(env, 'projects', projId).catch(() => null);
         if (existingProj) previousDraft = existingProj;
+        await firestoreDeleteDoc(env, 'bot_drafts', `mode_${chatId}`).catch(() => {});
+      } else if (activeMode.startsWith('edit_article:')) {
+        draftType = 'article';
+        const artId = activeMode.split(':')[1];
+        const existingArt = await firestoreGetDoc(env, 'articles', artId).catch(() => null);
+        if (existingArt) previousDraft = existingArt;
+        await firestoreDeleteDoc(env, 'bot_drafts', `mode_${chatId}`).catch(() => {});
+      } else if (activeMode.startsWith('edit_service:')) {
+        draftType = 'service';
+        const srvId = activeMode.split(':')[1];
+        const existingSrv = await firestoreGetDoc(env, 'services', srvId).catch(() => null);
+        if (existingSrv) previousDraft = existingSrv;
         await firestoreDeleteDoc(env, 'bot_drafts', `mode_${chatId}`).catch(() => {});
       }
     }
@@ -2029,9 +2624,13 @@ async function handleTelegramWebhook(request, env) {
         draft = { ...previousDraft, coverImage: photoDataUri };
       } else {
         draft = await formatArticleWithGemini(env, { text, voice, previousDraft });
+        if (previousDraft?.id) draft.id = previousDraft.id;
         if (photoDataUri) draft.coverImage = photoDataUri;
         else if (previousDraft?.coverImage) draft.coverImage = previousDraft.coverImage;
       }
+    } else if (draftType === 'service') {
+      draft = await formatServiceWithGemini(env, { text, voice, previousDraft });
+      if (previousDraft?.id) draft.id = previousDraft.id;
     } else {
       if (photoDataUri && !text && !voice && previousDraft) {
         draft = { ...previousDraft, mainImage: photoDataUri };
@@ -2052,20 +2651,32 @@ async function handleTelegramWebhook(request, env) {
     });
 
     const previewText =
-      draftType === 'article' ? formatArticlePreviewMessage(draft) : formatDraftPreviewMessage(draft);
+      draftType === 'article'
+        ? formatArticlePreviewMessage(draft)
+        : draftType === 'service'
+          ? formatServicePreviewMessage(draft)
+          : formatDraftPreviewMessage(draft);
     const inline_keyboard =
       draftType === 'article'
         ? [
             [{ text: '✅ نشر المقال الآن', callback_data: `publish_article:${draftId}` }],
             [{ text: '❌ إلغاء', callback_data: `cancel:${draftId}` }],
           ]
-        : [
-            [
-              { text: '✅ نشر الآن', callback_data: `publish:${draftId}` },
-              { text: '⭐ نشر كمميز', callback_data: `publish_featured:${draftId}` },
-            ],
-            [{ text: '❌ إلغاء', callback_data: `cancel:${draftId}` }],
-          ];
+        : draftType === 'service'
+          ? [
+              [
+                { text: '✅ نشر الخدمة', callback_data: `publish_service:${draftId}` },
+                { text: '⭐ نشر كمميزة', callback_data: `publish_service_featured:${draftId}` },
+              ],
+              [{ text: '❌ إلغاء', callback_data: `cancel:${draftId}` }],
+            ]
+          : [
+              [
+                { text: '✅ نشر الآن', callback_data: `publish:${draftId}` },
+                { text: '⭐ نشر كمميز', callback_data: `publish_featured:${draftId}` },
+              ],
+              [{ text: '❌ إلغاء', callback_data: `cancel:${draftId}` }],
+            ];
 
     const sent = await callTelegramApi(env, 'sendMessage', {
       chat_id: chatId,
