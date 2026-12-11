@@ -26,11 +26,11 @@ export default function AdminAuthProvider({ children }: { children: React.ReactN
   const pathname = usePathname();
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [checkingAuth, setCheckingAuth] = useState(true);
+  const isLoginPage =
+    pathname === '/admin/login' || pathname.startsWith('/admin/login/');
 
   useEffect(() => {
     let cancelled = false;
-    const isLoginPage =
-      pathname === '/admin/login' || pathname.startsWith('/admin/login/');
 
     const markDenied = () => {
       try {
@@ -87,7 +87,7 @@ export default function AdminAuthProvider({ children }: { children: React.ReactN
       cancelled = true;
       unsubscribe();
     };
-  }, [router, pathname]);
+  }, [router, isLoginPage]);
 
   const handleLogout = useCallback(async () => {
     try {
@@ -117,7 +117,7 @@ export default function AdminAuthProvider({ children }: { children: React.ReactN
     );
   }
 
-  if (!currentUser && !pathname.endsWith('/login')) {
+  if (!currentUser && !isLoginPage) {
     return null;
   }
 
