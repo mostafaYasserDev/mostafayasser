@@ -32,6 +32,7 @@ export default function Footer() {
           <Link href="/projects">المشاريع</Link>
           <Link href="/articles">المقالات</Link>
           <Link href="/contact">تواصل معي</Link>
+          <Link href="/feedback">الشكاوى والاقتراحات</Link>
           <Link href="/donation">الدعم والمساهمة 🌱</Link>
         </div>
 

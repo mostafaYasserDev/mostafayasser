@@ -9,9 +9,11 @@ import {
   db,
   collection,
   deleteDoc,
+  updateDoc,
   doc,
   onSnapshot,
   query,
+  serverTimestamp,
   User,
 } from '@/lib/firebase';
 import { toDate } from '@/lib/content';
@@ -28,16 +30,33 @@ export interface AdminMessage {
   read?: boolean;
 }
 
+export interface AdminFeedback {
+  id: string;
+  type?: 'complaint' | 'suggestion' | 'other';
+  projectName?: string;
+  projectSlug?: string;
+  name?: string;
+  contact?: string;
+  message: string;
+  status?: 'open' | 'resolved';
+  createdAt?: unknown;
+}
+
 export default function AdminMessagesPage() {
   const router = useRouter();
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [checkingAuth, setCheckingAuth] = useState(true);
+  const [activeTab, setActiveTab] = useState<'messages' | 'feedback'>('messages');
 
   const [messages, setMessages] = useState<AdminMessage[]>([]);
   const [loadingMessages, setLoadingMessages] = useState(true);
 
-  // Selected message for modal
+  const [feedbackList, setFeedbackList] = useState<AdminFeedback[]>([]);
+  const [loadingFeedback, setLoadingFeedback] = useState(true);
+
+  // Selected message / feedback for modal
   const [selectedMessage, setSelectedMessage] = useState<AdminMessage | null>(null);
+  const [selectedFeedback, setSelectedFeedback] = useState<AdminFeedback | null>(null);
 
   // Auth check
   useEffect(() => {
@@ -88,6 +107,35 @@ export default function AdminMessagesPage() {
     return () => unsubscribe();
   }, [currentUser]);
 
+  // Realtime feedback listener
+  useEffect(() => {
+    if (!currentUser) return;
+
+    const q = query(collection(db, 'feedback'));
+    const unsubscribe = onSnapshot(
+      q,
+      (snapshot) => {
+        const items: AdminFeedback[] = [];
+        snapshot.forEach((docSnap) => {
+          items.push({
+            id: docSnap.id,
+            ...(docSnap.data() as Omit<AdminFeedback, 'id'>),
+          });
+        });
+
+        items.sort((a, b) => toDate(b.createdAt) - toDate(a.createdAt));
+        setFeedbackList(items);
+        setLoadingFeedback(false);
+      },
+      (error) => {
+        console.error('Error fetching feedback:', error);
+        setLoadingFeedback(false);
+      }
+    );
+
+    return () => unsubscribe();
+  }, [currentUser]);
+
   // Format Date Helper
   const formatDate = (dateVal?: string | unknown) => {
     if (!dateVal) return '—';
@@ -125,6 +173,34 @@ export default function AdminMessagesPage() {
     }
   };
 
+  const handleToggleFeedbackStatus = async (fb: AdminFeedback) => {
+    try {
+      const nextStatus = fb.status === 'resolved' ? 'open' : 'resolved';
+      await updateDoc(doc(db, 'feedback', fb.id), {
+        status: nextStatus,
+        updatedAt: serverTimestamp(),
+      });
+      if (selectedFeedback?.id === fb.id) {
+        setSelectedFeedback({ ...fb, status: nextStatus });
+      }
+    } catch (err: any) {
+      alert(translateFirebaseError(err));
+    }
+  };
+
+  const handleDeleteFeedback = async (id: string) => {
+    if (window.confirm('هل أنت متأكد من حذف هذه الشكوى/الاقتراح نهائياً؟')) {
+      try {
+        await deleteDoc(doc(db, 'feedback', id));
+        if (selectedFeedback?.id === id) {
+          setSelectedFeedback(null);
+        }
+      } catch (err: any) {
+        alert(translateFirebaseError(err));
+      }
+    }
+  };
+
   if (checkingAuth) {
     return (
       <div
@@ -150,11 +226,38 @@ export default function AdminMessagesPage() {
       <AdminSidebar />
 
       <main className="main-content">
-        <h1 style={{ marginBottom: '24px', color: 'var(--admin-primary-dark)' }}>
-          صندوق الوارد (رسائل الزوار)
+        <h1 style={{ marginBottom: '20px', color: 'var(--admin-primary-dark)' }}>
+          صندوق الوارد والشكاوى والاقتراحات
         </h1>
 
-        {/* Messages Table Card */}
+        <div style={{ display: 'flex', gap: '10px', marginBottom: '20px', flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => setActiveTab('messages')}
+            style={{
+              background: activeTab === 'messages' ? 'var(--admin-primary)' : 'var(--admin-surface)',
+              color: activeTab === 'messages' ? '#fff' : 'var(--admin-text)',
+              border: '1px solid var(--admin-border)',
+            }}
+          >
+            📩 رسائل التواصل ({messages.length})
+          </button>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => setActiveTab('feedback')}
+            style={{
+              background: activeTab === 'feedback' ? 'var(--admin-primary)' : 'var(--admin-surface)',
+              color: activeTab === 'feedback' ? '#fff' : 'var(--admin-text)',
+              border: '1px solid var(--admin-border)',
+            }}
+          >
+            🐛 الشكاوى والاقتراحات ({feedbackList.length})
+          </button>
+        </div>
+
+        {activeTab === 'messages' && (
         <div
           className="card"
           style={{
@@ -258,6 +361,118 @@ export default function AdminMessagesPage() {
             </table>
           </div>
         </div>
+        )}
+
+        {activeTab === 'feedback' && (
+        <div
+          className="card"
+          style={{
+            background: 'var(--admin-surface)',
+            padding: '24px 28px',
+            borderRadius: 'var(--admin-radius)',
+            border: '1px solid var(--admin-border)',
+            boxShadow: 'var(--admin-shadow)',
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
+            <h3 style={{ color: 'var(--admin-primary)', margin: 0 }}>
+              الشكاوى والاقتراحات المستلمة ({feedbackList.length})
+            </h3>
+          </div>
+
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>النوع</th>
+                  <th>التطبيق / المشروع</th>
+                  <th>المرسل</th>
+                  <th>الحالة</th>
+                  <th>التفاصيل</th>
+                  <th style={{ width: '160px' }}>إجراءات</th>
+                </tr>
+              </thead>
+              <tbody>
+                {loadingFeedback && (
+                  <tr>
+                    <td colSpan={6} style={{ textAlign: 'center', padding: '20px' }}>
+                      جاري التحميل...
+                    </td>
+                  </tr>
+                )}
+
+                {!loadingFeedback && feedbackList.length === 0 && (
+                  <tr>
+                    <td colSpan={6} style={{ textAlign: 'center', padding: '20px' }}>
+                      لا توجد شكاوى أو اقتراحات بعد.
+                    </td>
+                  </tr>
+                )}
+
+                {!loadingFeedback &&
+                  feedbackList.map((fb) => {
+                    const typeBadge =
+                      fb.type === 'complaint' ? '🐛 شكوى' : fb.type === 'suggestion' ? '💡 اقتراح' : '💬 ملاحظة';
+                    const isLong = fb.message.length > 65;
+                    const preview = isLong ? fb.message.slice(0, 65).trim() + '…' : fb.message;
+                    const isResolved = fb.status === 'resolved';
+
+                    return (
+                      <tr key={fb.id}>
+                        <td>{typeBadge}</td>
+                        <td><strong>{fb.projectName || 'عام'}</strong></td>
+                        <td>
+                          <div>{fb.name || 'مستخدم'}</div>
+                          {fb.contact && (
+                            <div style={{ fontSize: '0.82rem', color: 'var(--admin-text-muted)' }} dir="ltr">
+                              {fb.contact}
+                            </div>
+                          )}
+                        </td>
+                        <td>
+                          <span style={{ fontWeight: 'bold', color: isResolved ? 'var(--success, #2e7d32)' : 'var(--admin-primary)' }}>
+                            {isResolved ? '✅ تم الحل' : '⏳ مفتوحة'}
+                          </span>
+                        </td>
+                        <td className="table-text-cell">
+                          <p className="table-text-preview" style={{ margin: 0 }}>{preview}</p>
+                          {isLong && (
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-view-text"
+                              style={{ marginTop: '5px', padding: '2px 8px', fontSize: '0.8rem' }}
+                              onClick={() => setSelectedFeedback(fb)}
+                            >
+                              عرض كاملة
+                            </button>
+                          )}
+                        </td>
+                        <td>
+                          <div className="table-actions" style={{ display: 'flex', gap: '6px' }}>
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              onClick={() => handleToggleFeedbackStatus(fb)}
+                            >
+                              {isResolved ? 'إعادة فتح' : 'تم الحل'}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-danger btn-sm"
+                              onClick={() => handleDeleteFeedback(fb.id)}
+                            >
+                              حذف
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+        )}
       </main>
 
       {/* ===== FULL MESSAGE MODAL ===== */}
@@ -386,6 +601,68 @@ export default function AdminMessagesPage() {
                 className="btn btn-danger btn-sm"
                 onClick={() => setSelectedMessage(null)}
               >
+                إغلاق
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {selectedFeedback && (
+        <div
+          className="admin-modal-overlay"
+          style={{
+            display: 'flex',
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(0,0,0,0.5)',
+            zIndex: 9999,
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}
+          onClick={() => setSelectedFeedback(null)}
+        >
+          <div
+            className="admin-modal"
+            role="dialog"
+            aria-modal="true"
+            style={{
+              background: 'var(--admin-surface)',
+              borderRadius: '16px',
+              padding: '30px',
+              maxWidth: '560px',
+              width: '90%',
+              boxShadow: '0 20px 60px rgba(0,0,0,0.3)',
+            }}
+            onClick={(e) => e.stopPropagation()}
+            dir="rtl"
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '15px', borderBottom: '1px solid var(--admin-border)', paddingBottom: '10px' }}>
+              <h3 style={{ margin: 0, color: 'var(--admin-primary)' }}>
+                {selectedFeedback.type === 'complaint' ? '🐛 تفاصيل الشكوى' : selectedFeedback.type === 'suggestion' ? '💡 تفاصيل الاقتراح' : '💬 تفاصيل الملاحظة'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setSelectedFeedback(null)}
+                style={{ background: 'none', border: 'none', fontSize: '1.5rem', cursor: 'pointer', color: 'var(--admin-text-muted)' }}
+              >
+                ×
+              </button>
+            </div>
+            <div style={{ background: 'var(--admin-bg)', padding: '12px 16px', borderRadius: '8px', marginBottom: '15px', fontSize: '0.95rem' }}>
+              <p style={{ margin: '0 0 6px' }}><strong>التطبيق / المشروع:</strong> {selectedFeedback.projectName || 'عام'}</p>
+              <p style={{ margin: '0 0 6px' }}><strong>المرسل:</strong> {selectedFeedback.name || 'مستخدم'}</p>
+              {selectedFeedback.contact && <p style={{ margin: '0 0 6px' }}><strong>التواصل:</strong> <span dir="ltr">{selectedFeedback.contact}</span></p>}
+              <p style={{ margin: 0 }}><strong>التاريخ:</strong> <span dir="ltr">{formatDate(selectedFeedback.createdAt)}</span></p>
+            </div>
+            <div style={{ fontSize: '1.05rem', lineHeight: '1.8', whiteSpace: 'pre-wrap', margin: '15px 0 25px', padding: '12px', borderRadius: '8px', border: '1px solid var(--admin-border)' }}>
+              {selectedFeedback.message}
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
+              <button type="button" className="btn btn-sm" onClick={() => handleToggleFeedbackStatus(selectedFeedback)}>
+                {selectedFeedback.status === 'resolved' ? 'إعادة فتح' : '✅ تم الحل'}
+              </button>
+              <button type="button" className="btn btn-danger btn-sm" onClick={() => setSelectedFeedback(null)}>
                 إغلاق
               </button>
             </div>

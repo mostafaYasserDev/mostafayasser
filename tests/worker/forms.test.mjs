@@ -54,6 +54,12 @@ before(() => {
         headers: { 'Content-Type': 'application/json' },
       });
     }
+    if (url.includes('api.telegram.org/bot')) {
+      return new Response(JSON.stringify({ ok: true, result: { message_id: 99 } }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
     return new Response('not found', { status: 404 });
   };
 });
@@ -210,4 +216,59 @@ test('unknown form routes return 404', async () => {
   reset();
   const res = await worker.fetch(formRequest('/api/forms/unknown', validMessage), env, {});
   assert.equal(res.status, 404);
+});
+
+test('accepts feedback submission, writes to Firestore, and notifies Telegram', async () => {
+  reset();
+  const tgEnv = {
+    ...env,
+    TELEGRAM_BOT_TOKEN: 'bot-token',
+    TELEGRAM_ADMIN_CHAT_ID: '1331044953',
+  };
+  const res = await worker.fetch(
+    formRequest('/api/forms/feedback', {
+      type: 'complaint',
+      projectSlug: 'al-ribat-life-manager',
+      projectName: 'الرباط — إدارة الحياة حول الصلوات',
+      name: 'أحمد',
+      contact: '@ahmed',
+      message: 'تواجهني مشكلة في تنبيهات صلاة الفجر على أندرويد.',
+      turnstileToken: 'token',
+    }),
+    tgEnv,
+    {}
+  );
+  assert.equal(res.status, 200);
+  const write = calls.find((c) => c.url.includes('/documents/feedback'));
+  assert.ok(write);
+  const payload = JSON.parse(write.init.body);
+  assert.equal(payload.fields.type.stringValue, 'complaint');
+  assert.equal(payload.fields.projectSlug.stringValue, 'al-ribat-life-manager');
+  assert.equal(payload.fields.status.stringValue, 'open');
+
+  const tgSend = calls.find((c) => c.url.includes('api.telegram.org/bot'));
+  assert.ok(tgSend);
+  const tgBody = JSON.parse(tgSend.init.body);
+  assert.match(tgBody.text, /شكوى/);
+  assert.match(tgBody.text, /الرباط/);
+});
+
+test('notifies Telegram on new contact message submission', async () => {
+  reset();
+  const tgEnv = {
+    ...env,
+    TELEGRAM_BOT_TOKEN: 'bot-token',
+    TELEGRAM_ADMIN_CHAT_ID: '1331044953',
+  };
+  const res = await worker.fetch(
+    formRequest('/api/forms/messages', validMessage),
+    tgEnv,
+    {}
+  );
+  assert.equal(res.status, 200);
+  const tgSend = calls.find((c) => c.url.includes('api.telegram.org/bot'));
+  assert.ok(tgSend);
+  const tgBody = JSON.parse(tgSend.init.body);
+  assert.match(tgBody.text, /رسالة تواصل جديدة/);
+  assert.match(tgBody.text, /visitor@example\.com/);
 });

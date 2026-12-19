@@ -36,6 +36,7 @@ const FORM_COLLECTIONS = {
   messages: 'messages',
   reviews: 'reviews',
   'donation-suggestions': 'donation_suggestions',
+  feedback: 'feedback',
 };
 
 const TURNSTILE_VERIFY_URL =
@@ -238,10 +239,35 @@ function validateDonationSuggestion(body) {
   return { data: { name, message } };
 }
 
+function validateFeedback(body) {
+  const rawType = asString(body.type, { min: 1, max: 30 }) || 'suggestion';
+  const type = ['complaint', 'suggestion', 'other'].includes(rawType) ? rawType : 'other';
+  const projectName = asString(body.projectName, { min: 1, max: 160 }) || 'عام (كل المشاريع)';
+  const projectSlug = asString(body.projectSlug, { min: 0, max: 160 }) || '';
+  const name = asString(body.name, { min: 0, max: 100 }) || 'مستخدم';
+  const contact = asString(body.contact, { min: 0, max: 160 }) || '';
+  const message = asString(body.message, { min: 10, max: 4000 });
+  if (!message) {
+    return { error: 'يرجى كتابة تفاصيل واضحة بين 10 و4000 حرف.' };
+  }
+  return {
+    data: {
+      type,
+      projectName,
+      projectSlug,
+      name,
+      contact,
+      message,
+      status: 'open',
+    },
+  };
+}
+
 const VALIDATORS = {
   messages: validateMessage,
   reviews: validateReview,
   'donation-suggestions': validateDonationSuggestion,
+  feedback: validateFeedback,
 };
 
 function toFirestoreFields(data) {
@@ -259,7 +285,59 @@ function toFirestoreFields(data) {
   return fields;
 }
 
-async function handleFormRequest(request, env) {
+async function notifyTelegramOnFormSubmission(env, formName, data, docId) {
+  if (!env?.TELEGRAM_BOT_TOKEN || !env?.TELEGRAM_ADMIN_CHAT_ID) return;
+  if (formName !== 'messages' && formName !== 'feedback') return;
+
+  const chatId = String(env.TELEGRAM_ADMIN_CHAT_ID);
+  let text;
+  let inline_keyboard;
+
+  if (formName === 'messages') {
+    text = [
+      `📩 <b>رسالة تواصل جديدة من الموقع</b>`,
+      `<b>المرسل:</b> ${escapeTelegramHtml(data.name)}`,
+      `<b>البريد:</b> ${escapeTelegramHtml(data.email)}`,
+      ``,
+      escapeTelegramHtml(String(data.message || '').slice(0, 1000)),
+    ].join('\n');
+    inline_keyboard = docId
+      ? [[
+          { text: '✅ تمييز كمقروء', callback_data: `read_msg:${docId}` },
+          { text: '🗑️ حذف', callback_data: `del_msg:${docId}` },
+        ]]
+      : undefined;
+  } else {
+    const typeLabel =
+      data.type === 'complaint'
+        ? '🐛 شكوى / بلاغ عن مشكلة'
+        : data.type === 'suggestion'
+          ? '💡 اقتراح ميزة أو تحسين'
+          : '💬 ملاحظة عامة';
+    text = [
+      `🔔 <b>${typeLabel}</b>`,
+      `<b>التطبيق / المشروع:</b> ${escapeTelegramHtml(data.projectName)}`,
+      `<b>المرسل:</b> ${escapeTelegramHtml(data.name)}${data.contact ? ` (${escapeTelegramHtml(data.contact)})` : ''}`,
+      ``,
+      escapeTelegramHtml(String(data.message || '').slice(0, 1000)),
+    ].join('\n');
+    inline_keyboard = docId
+      ? [[
+          { text: '✅ تم الحل', callback_data: `resolve_fb:${docId}` },
+          { text: '🗑️ حذف', callback_data: `del_fb:${docId}` },
+        ]]
+      : undefined;
+  }
+
+  await callTelegramApi(env, 'sendMessage', {
+    chat_id: chatId,
+    parse_mode: 'HTML',
+    text,
+    ...(inline_keyboard ? { reply_markup: { inline_keyboard } } : {}),
+  });
+}
+
+async function handleFormRequest(request, env, ctx) {
   const url = new URL(request.url);
   const formName = url.pathname.replace(/^\/api\/forms\//, '').replace(/\/$/, '');
 
@@ -347,6 +425,17 @@ async function handleFormRequest(request, env) {
       const detail = await res.text();
       console.error('Firestore form write failed:', res.status, detail.slice(0, 300));
       return jsonResponse(500, { error: 'تعذر حفظ الطلب. حاول لاحقاً.' });
+    }
+
+    const createdDoc = await res.json().catch(() => ({}));
+    const docId = createdDoc?.name ? String(createdDoc.name).split('/').pop() : '';
+    const notifyPromise = notifyTelegramOnFormSubmission(env, formName, validated.data, docId).catch((err) => {
+      console.error('Telegram form notification failed:', err);
+    });
+    if (ctx && typeof ctx.waitUntil === 'function') {
+      ctx.waitUntil(notifyPromise);
+    } else {
+      await notifyPromise;
     }
 
     return jsonResponse(200, { ok: true });
@@ -1599,12 +1688,13 @@ async function sendProjectsPage(env, chatId, offset = 0, editMessageId = null) {
 }
 
 async function sendSiteStats(env, chatId) {
-  const [projects, articles, services, messages, reviews] = await Promise.all([
+  const [projects, articles, services, messages, reviews, feedback] = await Promise.all([
     firestoreListDocs(env, 'projects', 200),
     firestoreListDocs(env, 'articles', 200),
     firestoreListDocs(env, 'services', 200),
     firestoreListDocs(env, 'messages', 200),
     firestoreListDocs(env, 'reviews', 200),
+    firestoreListDocs(env, 'feedback', 200).catch(() => []),
   ]);
 
   const pubProjects = projects.filter((p) => !p.status || p.status === 'published');
@@ -1612,6 +1702,7 @@ async function sendSiteStats(env, chatId) {
   const pubServices = services.filter((s) => !s.status || s.status === 'published');
   const unreadMessages = messages.filter((m) => m.read === false);
   const pendingReviews = reviews.filter((r) => r.visible === false);
+  const openFeedback = feedback.filter((f) => f.status !== 'resolved');
 
   const text = [
     `📊 <b>إحصائيات موقع جذع</b>`,
@@ -1620,12 +1711,16 @@ async function sendSiteStats(env, chatId) {
     `📜 <b>المقالات المنشورة:</b> ${pubArticles.length}`,
     `🌿 <b>الخدمات المنشورة:</b> ${pubServices.length}`,
     `📬 <b>رسائل غير مقروءة:</b> ${unreadMessages.length}`,
+    `🐛 <b>شكاوى واقتراحات مفتوحة:</b> ${openFeedback.length}`,
     `💬 <b>آراء بانتظار الموافقة:</b> ${pendingReviews.length}`,
   ].join('\n');
 
   const inline_keyboard = [];
   if (pendingReviews.length > 0) {
     inline_keyboard.push([{ text: `💬 مراجعة الآراء المعلقة (${pendingReviews.length})`, callback_data: 'review_pending:0' }]);
+  }
+  if (openFeedback.length > 0) {
+    inline_keyboard.push([{ text: `🐛 عرض الشكاوى والاقتراحات (${openFeedback.length})`, callback_data: 'list_fb:open' }]);
   }
 
   await callTelegramApi(env, 'sendMessage', {
@@ -1833,6 +1928,46 @@ async function sendMessagesPage(env, chatId, onlyUnread = true) {
           [
             ...(m.read === false ? [{ text: '✅ تمييز كمقروء', callback_data: `read_msg:${m.id}` }] : []),
             { text: '🗑️ حذف', callback_data: `del_msg:${m.id}` },
+          ],
+        ],
+      },
+    });
+  }
+}
+
+async function sendFeedbackPage(env, chatId, onlyOpen = true) {
+  const all = await firestoreListDocs(env, 'feedback', 200);
+  const filtered = all
+    .filter((f) => (onlyOpen ? f.status !== 'resolved' : true))
+    .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))
+    .slice(0, 5);
+
+  if (filtered.length === 0) {
+    await callTelegramApi(env, 'sendMessage', {
+      chat_id: chatId,
+      text: onlyOpen ? '🐛 لا توجد شكاوى أو اقتراحات مفتوحة حالياً.' : '🐛 سجل الشكاوى والاقتراحات فارغ.',
+    });
+    return;
+  }
+
+  for (const f of filtered) {
+    const typeLabel =
+      f.type === 'complaint' ? '🐛 شكوى / بلاغ' : f.type === 'suggestion' ? '💡 اقتراح' : '💬 ملاحظة';
+    await callTelegramApi(env, 'sendMessage', {
+      chat_id: chatId,
+      parse_mode: 'HTML',
+      text: [
+        `${typeLabel} ${f.status === 'resolved' ? '(✅ تم الحل)' : ''}`,
+        `<b>المشروع:</b> ${escapeTelegramHtml(f.projectName || 'عام')}`,
+        `<b>المرسل:</b> ${escapeTelegramHtml(f.name || 'مستخدم')}${f.contact ? ` (${escapeTelegramHtml(f.contact)})` : ''}`,
+        ``,
+        escapeTelegramHtml(String(f.message || '').slice(0, 800)),
+      ].join('\n'),
+      reply_markup: {
+        inline_keyboard: [
+          [
+            ...(f.status !== 'resolved' ? [{ text: '✅ تم الحل', callback_data: `resolve_fb:${f.id}` }] : []),
+            { text: '🗑️ حذف', callback_data: `del_fb:${f.id}` },
           ],
         ],
       },
@@ -2289,6 +2424,26 @@ async function handleTelegramCallback(env, callbackQuery) {
     return;
   }
 
+  if (action === 'list_fb') {
+    await callTelegramApi(env, 'answerCallbackQuery', { callback_query_id: callbackQuery.id });
+    await sendFeedbackPage(env, chatId, target === 'open');
+    return;
+  }
+
+  if (action === 'resolve_fb') {
+    await firestorePatchDoc(env, 'feedback', target, { status: 'resolved' });
+    await callTelegramApi(env, 'answerCallbackQuery', { callback_query_id: callbackQuery.id, text: '✅ تم التحديد كمحلولة' });
+    await callTelegramApi(env, 'editMessageText', { chat_id: chatId, message_id: messageId, text: '✅ تم تمييز الشكوى/الاقتراح كمحلولة.' });
+    return;
+  }
+
+  if (action === 'del_fb') {
+    await firestoreDeleteDoc(env, 'feedback', target);
+    await callTelegramApi(env, 'answerCallbackQuery', { callback_query_id: callbackQuery.id, text: '🗑️ تم الحذف' });
+    await callTelegramApi(env, 'editMessageText', { chat_id: chatId, message_id: messageId, text: '🗑️ تم حذف الشكوى/الاقتراح.' });
+    return;
+  }
+
   if (action === 'toggle_don') {
     const don = await firestoreGetDoc(env, 'donations', target);
     if (!don) {
@@ -2508,7 +2663,10 @@ async function handleTelegramWebhook(request, env) {
               { text: '📩 رسائل غير مقروءة', callback_data: 'list_msgs:unread' },
               { text: '📬 كل الرسائل', callback_data: 'list_msgs:all' },
             ],
-            [{ text: '💬 آراء بانتظار الموافقة', callback_data: 'review_pending:0' }],
+            [
+              { text: '🐛 الشكاوى والاقتراحات', callback_data: 'list_fb:open' },
+              { text: '💬 آراء بانتظار الموافقة', callback_data: 'review_pending:0' },
+            ],
           ],
         },
       });
@@ -2820,7 +2978,7 @@ export default {
     // Public form API (Turnstile + Firestore service account).
     // Must run before the trailing-slash redirect so POSTs are not 308'd.
     if (url.pathname.startsWith('/api/forms')) {
-      return withSecurityHeaders(await handleFormRequest(request, env));
+      return withSecurityHeaders(await handleFormRequest(request, env, ctx));
     }
 
     // Auto-redirect missing trailing slash for directory routes

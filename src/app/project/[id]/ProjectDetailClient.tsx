@@ -263,7 +263,10 @@ export default function ProjectDetailClient({ initialProject, paramId }: Props) 
           </div>
         )}
 
-        <div style={{ textAlign: 'center', marginTop: '40px', paddingTop: '20px' }}>
+        <div style={{ textAlign: 'center', marginTop: '40px', paddingTop: '20px', display: 'flex', gap: '12px', justifyContent: 'center', flexWrap: 'wrap' }}>
+          <Link href={`/feedback?app=${encodeURIComponent(project.slug || project.id)}`} className="btn">
+            💡 لديك شكوى أو اقتراح للمشروع؟
+          </Link>
           <Link href="/projects" className="btn" style={{ background: 'var(--text-muted)' }}>
             ← العودة لكافة المشاريع
           </Link>

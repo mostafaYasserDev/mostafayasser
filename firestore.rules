@@ -150,6 +150,11 @@ service cloud.firestore {
       allow create: if false;
     }
 
+    match /feedback/{docId} {
+      allow read, update, delete: if isAdmin();
+      allow create: if false;
+    }
+
     // ---------------------------------------------------------------------
     // Settings
     // ---------------------------------------------------------------------
