@@ -13,10 +13,10 @@ export interface FeedbackProjectOption {
 
 type FeedbackType = 'complaint' | 'suggestion' | 'other';
 
-const FEEDBACK_TYPES: { id: FeedbackType; label: string }[] = [
-  { id: 'complaint', label: '🐛 شكوى / مشكلة' },
-  { id: 'suggestion', label: '💡 اقتراح ميزة' },
-  { id: 'other', label: '💬 ملاحظة عامة' },
+const FEEDBACK_TYPES: { id: FeedbackType; label: string; icon: string }[] = [
+  { id: 'complaint', label: 'شكوى / مشكلة', icon: 'fas fa-bug' },
+  { id: 'suggestion', label: 'اقتراح ميزة', icon: 'fas fa-lightbulb' },
+  { id: 'other', label: 'ملاحظة عامة', icon: 'fas fa-comment-dots' },
 ];
 
 interface Props {
@@ -130,9 +130,9 @@ export default function FeedbackClient({ projects }: Props) {
           </p>
 
           <Link href="/donation" className="fb-support-btn">
-            <span>💖</span>
+            <i className="fas fa-heart" aria-hidden="true" />
             <span>ادعم استمرار هذه المشاريع</span>
-            <i className="fas fa-arrow-left" />
+            <i className="fas fa-arrow-left" aria-hidden="true" />
           </Link>
         </section>
 
@@ -173,8 +173,10 @@ export default function FeedbackClient({ projects }: Props) {
                         aria-selected={active}
                         className={`fb-segmented-btn ${active ? 'active' : ''}`}
                         onClick={() => setFeedbackType(item.id)}
+                        style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '7px' }}
                       >
-                        {item.label}
+                        <i className={item.icon} aria-hidden="true" style={{ fontSize: '0.88rem' }} />
+                        <span>{item.label}</span>
                       </button>
                     );
                   })}
@@ -274,12 +276,14 @@ export default function FeedbackClient({ projects }: Props) {
               )}
 
               <button type="submit" className="fb-submit-btn" disabled={isSubmitting}>
-                {isSubmitting ? 'جاري الإرسال...' : 'إرسال الآن ✨'}
+                {isSubmitting ? 'جاري الإرسال...' : 'إرسال الآن'}
               </button>
             </form>
           ) : (
             <div style={{ textAlign: 'center', padding: '24px 10px' }}>
-              <div className="fb-success-icon">🌿</div>
+              <div className="fb-success-icon" style={{ color: 'var(--primary)' }}>
+                <i className="fas fa-check-circle" aria-hidden="true" />
+              </div>
               <h2 style={{ color: 'var(--primary)', margin: '12px 0 10px', fontWeight: 800 }}>
                 وصلت رسالتك بنجاح!
               </h2>
@@ -288,7 +292,7 @@ export default function FeedbackClient({ projects }: Props) {
               </p>
               <div style={{ display: 'flex', gap: '12px', justifyContent: 'center', flexWrap: 'wrap' }}>
                 <Link href="/donation" className="fb-support-btn">
-                  <span>💖</span>
+                  <i className="fas fa-heart" aria-hidden="true" />
                   <span>ادعم استمرار المشاريع</span>
                 </Link>
                 <button

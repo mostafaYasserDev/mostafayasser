@@ -123,23 +123,7 @@ export default function TurnstileWidget({ onVerify, resetKey = 0, className }: P
   }, [resetKey]);
 
   if (!TURNSTILE_SITE_KEY) {
-    return (
-      <div
-        className={className}
-        style={{
-          padding: '10px 12px',
-          borderRadius: '8px',
-          background: 'rgba(140, 90, 53, 0.08)',
-          border: '1px solid rgba(140, 90, 53, 0.25)',
-          color: 'var(--text-secondary, #6D4C41)',
-          fontSize: '0.9rem',
-          lineHeight: 1.7,
-        }}
-      >
-        النماذج الإلكترونية قيد التجهيز. يمكنك التواصل مباشرة عبر البريد الإلكتروني أو
-        الهاتف في صفحة التواصل.
-      </div>
-    );
+    return null;
   }
 
   return <div ref={containerRef} className={className} />;

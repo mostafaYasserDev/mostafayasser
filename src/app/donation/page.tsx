@@ -52,163 +52,148 @@ export default function DonationPage() {
   }, []);
 
   return (
-    <div className="view active" style={{ paddingTop: '20px', minHeight: '70vh' }}>
-      {/* Hero */}
-      <section
-        className="donation-hero glass-panel"
-        data-aos="fade-down"
-        style={{
-          textAlign: 'center',
-          padding: '60px 20px 40px',
-          borderRadius: '24px',
-          marginBottom: '40px',
-        }}
-      >
-        <h1 style={{ fontSize: '2.4rem', color: 'var(--primary)', marginBottom: '16px' }}>
-          ادعم نمو جذع 🌱
-        </h1>
-        <p
-          style={{
-            color: 'var(--text-muted)',
-            fontSize: '1.15rem',
-            maxWidth: '640px',
-            margin: '0 auto',
-            lineHeight: '1.8',
-          }}
-        >
-          دعمكم هو الماء الذي يروي جذورنا لتستمر في النمو وطرح المزيد من الثمار البرمجية والفنية التي تفيد المجتمع التقني.
-        </p>
-      </section>
-
-      {/* Donations List */}
-      <section data-aos="fade-up">
-        {loading && <SkeletonCards count={3} />}
-
-        {error && (
-          <div
-            className="empty-state glass-panel"
-            style={{
-              textAlign: 'center',
-              padding: '40px 20px',
-              borderRadius: '20px',
-              marginBottom: '40px',
-            }}
-          >
-            <div style={{ fontSize: '3rem', marginBottom: '12px' }}>🌱</div>
-            <h3 style={{ color: 'var(--primary)', marginBottom: '10px' }}>
-              تعذر تحميل وسائل الدعم الآن
-            </h3>
-            <p style={{ color: 'var(--text-muted)', marginBottom: '18px' }}>
-              تحقق من اتصالك بالإنترنت ثم حاول مجدداً.
-            </p>
+    <div className="view active" style={{ paddingTop: '14px', minHeight: '78vh' }}>
+      <div className="dn-shell">
+        {/* Hero */}
+        <section className="fb-hero">
+          <div className="fb-pill-badge">
+            <i className="fas fa-seedling" aria-hidden="true" />
+            <span>مساهمتك تصنع فرقاً</span>
           </div>
-        )}
 
-        {!loading && !error && donations.length === 0 && (
-          <div
-            className="empty-state glass-panel"
+          <h1 className="fb-hero-title">ادعم نمو جذع</h1>
+          <p className="fb-hero-desc">
+            دعمكم هو الوقود الذي يبقي هذه المشاريع والتطبيقات مفتوحة ومتجددة باستمرار، ويساعد في تطوير أدوات برمجية نافعة للجميع.
+          </p>
+
+          <Link
+            href="/feedback"
+            className="btn"
             style={{
-              textAlign: 'center',
-              padding: '50px 20px',
-              borderRadius: '20px',
-              marginBottom: '40px',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '8px',
+              borderRadius: '999px',
+              padding: '11px 22px',
+              background: 'rgba(140, 90, 53, 0.1)',
+              color: 'var(--primary)',
+              border: '1px solid rgba(140, 90, 53, 0.2)',
+              boxShadow: 'none',
             }}
           >
-            <div style={{ fontSize: '4rem', marginBottom: '15px' }}>🌱</div>
-            <h3 style={{ color: 'var(--primary)', marginBottom: '10px', fontSize: '1.5rem' }}>
-              بانتظار دعمكم لتنمو الجذور وتزدهر
-            </h3>
-            <p style={{ color: 'var(--text-muted)', maxWidth: '520px', margin: '0 auto', lineHeight: '1.8' }}>
-              لم أقم بإضافة وسائل دعم بعد، لكن يسعدني دائماً تواصلكم واقتراحاتكم. يمكنك استخدام الرابط بالأسفل لاقتراح وسيلة مناسبة لك.
-            </p>
-          </div>
-        )}
+            <i className="fas fa-comment-alt" aria-hidden="true" />
+            <span>الشكاوى والاقتراحات</span>
+          </Link>
+        </section>
 
-        {!loading && !error && donations.length > 0 && (
-          <div
-            className="donations-grid"
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))',
-              gap: '24px',
-              marginBottom: '40px',
-            }}
-          >
-            {donations.map((item) => {
-              const isImg = item.icon && item.icon.startsWith('data:image');
+        {/* Donations List */}
+        <section>
+          {loading && <SkeletonCards count={3} />}
 
-              return (
-                <a
-                  key={item.id}
-                  href={item.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="donation-card glass-panel"
-                  style={{
-                    padding: '32px 24px',
-                    textAlign: 'center',
-                    borderRadius: '20px',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    alignItems: 'center',
-                    textDecoration: 'none',
-                    color: 'var(--text-main)',
-                    border: '1px solid var(--border-color)',
-                    transition: 'transform 0.3s ease, box-shadow 0.3s ease, border-color 0.3s ease',
-                  }}
-                >
-                  {/* Icon */}
-                  <div style={{ marginBottom: '18px', display: 'flex', justifyContent: 'center' }}>
-                    {isImg ? (
-                      <img
-                        src={item.icon}
-                        alt={item.title}
-                        style={{
-                          width: '56px',
-                          height: '56px',
-                          objectFit: 'contain',
-                        }}
-                      />
-                    ) : (
-                      <i
-                        className={item.icon || 'fas fa-heart'}
-                        style={{ fontSize: '3rem', color: 'var(--primary)' }}
-                      />
+          {error && (
+            <div className="fb-card" style={{ textAlign: 'center', marginBottom: '28px' }}>
+              <div className="dn-icon-wrap" style={{ margin: '0 auto 16px' }}>
+                <i className="fas fa-exclamation-triangle" aria-hidden="true" />
+              </div>
+              <h3 style={{ color: 'var(--primary)', marginBottom: '10px' }}>
+                تعذر تحميل وسائل الدعم الآن
+              </h3>
+              <p style={{ color: 'var(--text-muted)', margin: 0 }}>
+                تحقق من اتصالك بالإنترنت ثم حاول مجدداً.
+              </p>
+            </div>
+          )}
+
+          {!loading && !error && donations.length === 0 && (
+            <div className="fb-card" style={{ textAlign: 'center', marginBottom: '28px' }}>
+              <div className="dn-icon-wrap" style={{ margin: '0 auto 16px' }}>
+                <i className="fas fa-heart" aria-hidden="true" />
+              </div>
+              <h3 style={{ color: 'var(--primary)', marginBottom: '10px', fontSize: '1.4rem' }}>
+                بانتظار دعمكم لتنمو الجذور وتزدهر
+              </h3>
+              <p style={{ color: 'var(--text-muted)', maxWidth: '500px', margin: '0 auto', lineHeight: '1.8' }}>
+                لم أضف وسائل دعم نشطة بعد، لكن يسعدني تواصلكم واقتراحاتكم لوسيلة تناسبكم من الأسفل.
+              </p>
+            </div>
+          )}
+
+          {!loading && !error && donations.length > 0 && (
+            <div className="dn-grid">
+              {donations.map((item, idx) => {
+                const isImg = item.icon && item.icon.startsWith('data:image');
+                const isFaIcon = item.icon && (item.icon.includes('fa-') || item.icon.startsWith('fa'));
+
+                return (
+                  <a
+                    key={item.id}
+                    href={item.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="dn-card"
+                    style={{ animationDelay: `${idx * 60}ms` }}
+                  >
+                    <div className="dn-icon-wrap">
+                      {isImg ? (
+                        <img
+                          src={item.icon}
+                          alt={item.title}
+                          style={{ width: '40px', height: '40px', objectFit: 'contain' }}
+                        />
+                      ) : (
+                        <i className={isFaIcon ? item.icon : 'fas fa-heart'} aria-hidden="true" />
+                      )}
+                    </div>
+
+                    <h3 className="dn-card-title">{item.title}</h3>
+
+                    {item.description && (
+                      <p className="dn-card-desc">{item.description}</p>
                     )}
-                  </div>
 
-                  <h3 style={{ fontSize: '1.35rem', marginBottom: '10px', color: 'var(--text-main)' }}>
-                    {item.title}
-                  </h3>
+                    <span className="dn-card-cta">
+                      <span>دعم عبر {item.title}</span>
+                      <i className="fas fa-external-link-alt" style={{ fontSize: '0.82rem' }} aria-hidden="true" />
+                    </span>
+                  </a>
+                );
+              })}
+            </div>
+          )}
 
-                  {item.description && (
-                    <p style={{ color: 'var(--text-muted)', fontSize: '0.95rem', marginBottom: '20px', flexGrow: 1, lineHeight: '1.7' }}>
-                      {item.description}
-                    </p>
-                  )}
+          {/* Suggestion Bar */}
+          <div className="dn-suggest-bar">
+            <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+              <span
+                style={{
+                  width: '40px',
+                  height: '40px',
+                  borderRadius: '12px',
+                  background: 'rgba(140, 90, 53, 0.12)',
+                  color: 'var(--primary)',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                <i className="fas fa-lightbulb" aria-hidden="true" />
+              </span>
+              <span style={{ color: 'var(--text-main)', fontWeight: 600 }}>
+                هل تفضل وسيلة دعم أخرى غير متوفرة؟
+              </span>
+            </div>
 
-                  <span className="btn btn-outline" style={{ width: '100%', marginTop: 'auto' }}>
-                    دعم عبر {item.title}
-                  </span>
-                </a>
-              );
-            })}
-          </div>
-        )}
-
-        {/* Suggestion Link */}
-        <div style={{ textAlign: 'center', marginTop: '30px' }}>
-          <p style={{ color: 'var(--text-muted)', fontSize: '1rem' }}>
-            هل تفضل وسيلة دعم أخرى غير متوفرة؟{' '}
             <Link
               href="/client/suggest-donation"
-              style={{ color: 'var(--primary)', textDecoration: 'none', fontWeight: 'bold' }}
+              className="fb-support-btn"
+              style={{ padding: '10px 22px', fontSize: '0.94rem' }}
             >
-              اقترحها من هنا
+              <span>اقترحها من هنا</span>
+              <i className="fas fa-arrow-left" aria-hidden="true" />
             </Link>
-          </p>
-        </div>
-      </section>
+          </div>
+        </section>
+      </div>
     </div>
   );
 }
