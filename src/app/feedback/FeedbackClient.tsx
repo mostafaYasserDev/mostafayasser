@@ -13,13 +13,19 @@ export interface FeedbackProjectOption {
 
 type FeedbackType = 'complaint' | 'suggestion' | 'other';
 
+const FEEDBACK_TYPES: { id: FeedbackType; label: string }[] = [
+  { id: 'complaint', label: '🐛 شكوى / مشكلة' },
+  { id: 'suggestion', label: '💡 اقتراح ميزة' },
+  { id: 'other', label: '💬 ملاحظة عامة' },
+];
+
 interface Props {
   projects: FeedbackProjectOption[];
 }
 
 export default function FeedbackClient({ projects }: Props) {
-  const [selectedSlug, setSelectedSlug] = useState<string>('');
-  const [customAppName, setCustomAppName] = useState('');
+  const [appName, setAppName] = useState('');
+  const [appSlug, setAppSlug] = useState('');
   const [feedbackType, setFeedbackType] = useState<FeedbackType>('suggestion');
   const [name, setName] = useState('');
   const [contact, setContact] = useState('');
@@ -37,12 +43,17 @@ export default function FeedbackClient({ projects }: Props) {
     if (!appParam) return;
     const match = projects.find((p) => p.slug === appParam || p.id === appParam);
     if (match) {
-      setSelectedSlug(match.slug);
+      setAppName(match.title);
+      setAppSlug(match.slug);
     } else {
-      setSelectedSlug('other');
-      setCustomAppName(appParam);
+      setAppName(appParam);
     }
   }, [projects]);
+
+  const activeTypeIndex = Math.max(
+    0,
+    FEEDBACK_TYPES.findIndex((t) => t.id === feedbackType)
+  );
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -53,13 +64,6 @@ export default function FeedbackClient({ projects }: Props) {
       setErrorMsg('يرجى كتابة تفاصيل واضحة (10 أحرف على الأقل).');
       return;
     }
-
-    const matchedProject = projects.find((p) => p.slug === selectedSlug);
-    const projectName =
-      selectedSlug === 'other'
-        ? customAppName.trim() || 'تطبيق / مشروع آخر'
-        : matchedProject?.title || 'عام (كل المشاريع)';
-    const projectSlug = selectedSlug === 'other' ? '' : selectedSlug;
 
     if (TURNSTILE_SITE_KEY && !turnstileToken) {
       setErrorMsg('يرجى إكمال التحقق الأمني أولاً.');
@@ -73,8 +77,8 @@ export default function FeedbackClient({ projects }: Props) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           type: feedbackType,
-          projectSlug,
-          projectName,
+          projectSlug: appSlug,
+          projectName: appName.trim() || 'عام (كل المشاريع)',
           name: name.trim() || 'مستخدم',
           contact: contact.trim(),
           message: trimmedMsg,
@@ -111,72 +115,31 @@ export default function FeedbackClient({ projects }: Props) {
   };
 
   return (
-    <div className="view active" style={{ paddingTop: '20px', minHeight: '75vh' }}>
-      {/* Support / Donation Banner */}
-      <section
-        className="glass-panel"
-        style={{
-          padding: '32px 24px',
-          borderRadius: '24px',
-          marginBottom: '28px',
-          textAlign: 'center',
-          border: '1px solid var(--border-color)',
-          background:
-            'linear-gradient(135deg, rgba(140, 90, 53, 0.1) 0%, rgba(163, 177, 138, 0.14) 100%)',
-        }}
-      >
-        <span className="trunk-badge" style={{ marginBottom: '12px', display: 'inline-block' }}>
-          تطوير مستمر
-        </span>
-        <h1 style={{ fontSize: '2.1rem', color: 'var(--primary)', marginBottom: '12px' }}>
-          الشكاوى والاقتراحات
-        </h1>
-        <p
-          style={{
-            color: 'var(--text-muted)',
-            fontSize: '1.05rem',
-            maxWidth: '640px',
-            margin: '0 auto 22px',
-            lineHeight: '1.8',
-          }}
-        >
-          واجهت مشكلة في أحد تطبيقاتي أو لديك فكرة تجعل التجربة أفضل؟ صوتك يصلني مباشرة هنا ويساعدني في تحسين كل مشروع أنشره.
-        </p>
+    <div className="view active" style={{ paddingTop: '14px', minHeight: '78vh' }}>
+      <div className="fb-shell">
+        {/* Hero + Support CTA */}
+        <section className="fb-hero">
+          <div className="fb-pill-badge">
+            <span className="fb-pill-dot" aria-hidden="true" />
+            <span>تصلني مباشرة على تليجرام</span>
+          </div>
 
-        <Link
-          href="/donation"
-          className="btn"
-          style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: '10px',
-            padding: '13px 28px',
-            fontSize: '1.05rem',
-            borderRadius: '999px',
-            background: 'linear-gradient(135deg, #8C5A35 0%, #6c4222 100%)',
-            color: '#fff',
-            boxShadow: '0 8px 24px rgba(140, 90, 53, 0.28)',
-            fontWeight: 700,
-          }}
-        >
-          <span>💖</span>
-          <span>ادعم استمرار هذه المشاريع</span>
-          <i className="fas fa-arrow-left" />
-        </Link>
-      </section>
+          <h1 className="fb-hero-title">الشكاوى والاقتراحات</h1>
+          <p className="fb-hero-desc">
+            واجهت مشكلة في أحد تطبيقاتي أو لديك فكرة تجعل التجربة أجمل؟ اكتبها هنا وسأعمل عليها في التحديثات القادمة.
+          </p>
 
-      {/* Feedback Form Card */}
-      <section style={{ maxWidth: '680px', margin: '0 auto 50px' }}>
-        <div
-          className="glass-panel"
-          style={{
-            padding: '34px 28px',
-            borderRadius: '24px',
-            border: '1px solid var(--border-color)',
-          }}
-        >
+          <Link href="/donation" className="fb-support-btn">
+            <span>💖</span>
+            <span>ادعم استمرار هذه المشاريع</span>
+            <i className="fas fa-arrow-left" />
+          </Link>
+        </section>
+
+        {/* Glass Form Card */}
+        <section className="fb-card">
           {!isSubmitted ? (
-            <form onSubmit={handleSubmit} className="contact-form">
+            <form onSubmit={handleSubmit}>
               <div
                 style={{ display: 'none', opacity: 0, position: 'absolute', left: '-9999px' }}
                 aria-hidden="true"
@@ -191,101 +154,61 @@ export default function FeedbackClient({ projects }: Props) {
                 />
               </div>
 
-              {/* Type Selector */}
-              <div style={{ marginBottom: '22px' }}>
-                <label style={{ display: 'block', marginBottom: '10px', fontWeight: 'bold' }}>
-                  نوع الرسالة
-                </label>
-                <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
-                  {(
-                    [
-                      ['complaint', '🐛 شكوى / بلاغ عن مشكلة'],
-                      ['suggestion', '💡 اقتراح ميزة أو تحسين'],
-                      ['other', '💬 ملاحظة عامة'],
-                    ] as [FeedbackType, string][]
-                  ).map(([val, label]) => {
-                    const active = feedbackType === val;
+              {/* Sliding iOS Segmented Control */}
+              <div className="fb-field-group">
+                <label className="fb-label">نوع الرسالة</label>
+                <div className="fb-segmented" role="tablist" aria-label="نوع الرسالة">
+                  <div
+                    className="fb-segmented-thumb"
+                    style={{ transform: `translateX(-${activeTypeIndex * 100}%)` }}
+                    aria-hidden="true"
+                  />
+                  {FEEDBACK_TYPES.map((item) => {
+                    const active = feedbackType === item.id;
                     return (
                       <button
-                        key={val}
+                        key={item.id}
                         type="button"
-                        onClick={() => setFeedbackType(val)}
-                        style={{
-                          flex: '1 1 160px',
-                          padding: '11px 14px',
-                          borderRadius: '12px',
-                          border: active
-                            ? '2px solid var(--primary)'
-                            : '1px solid var(--border-color)',
-                          background: active ? 'rgba(140, 90, 53, 0.12)' : 'transparent',
-                          color: active ? 'var(--primary)' : 'var(--text-main)',
-                          fontWeight: active ? 700 : 500,
-                          fontFamily: 'inherit',
-                          fontSize: '0.95rem',
-                          cursor: 'pointer',
-                        }}
+                        role="tab"
+                        aria-selected={active}
+                        className={`fb-segmented-btn ${active ? 'active' : ''}`}
+                        onClick={() => setFeedbackType(item.id)}
                       >
-                        {label}
+                        {item.label}
                       </button>
                     );
                   })}
                 </div>
               </div>
 
-              {/* Project / App Selector */}
-              <div style={{ marginBottom: '20px' }}>
-                <label htmlFor="fb-project" style={{ display: 'block', marginBottom: '8px', fontWeight: 'bold' }}>
+              {/* Free-text App / Project Field */}
+              <div className="fb-field-group">
+                <label htmlFor="fb-project" className="fb-label">
                   التطبيق أو المشروع المعني
                 </label>
-                <select
+                <input
                   id="fb-project"
-                  value={selectedSlug}
-                  onChange={(e) => setSelectedSlug(e.target.value)}
-                  style={{
-                    width: '100%',
-                    padding: '12px 14px',
-                    borderRadius: '12px',
-                    border: '1px solid var(--border-color)',
-                    background: 'var(--bg-color)',
-                    color: 'var(--text-main)',
-                    fontFamily: 'inherit',
-                    fontSize: '1rem',
+                  type="text"
+                  className="fb-input"
+                  placeholder="مثال: تطبيق الرباط، منصة وتين، أو أي مشروع آخر..."
+                  value={appName}
+                  onChange={(e) => {
+                    setAppName(e.target.value);
+                    setAppSlug('');
                   }}
-                >
-                  <option value="">عام (كل التطبيقات والمشاريع)</option>
-                  {projects.map((p) => (
-                    <option key={p.id} value={p.slug}>
-                      {p.title}
-                    </option>
-                  ))}
-                  <option value="other">تطبيق أو مشروع آخر...</option>
-                </select>
+                  maxLength={140}
+                />
               </div>
 
-              {selectedSlug === 'other' && (
-                <div style={{ marginBottom: '20px' }}>
-                  <label htmlFor="fb-custom-app" style={{ display: 'block', marginBottom: '8px', fontWeight: 'bold' }}>
-                    اسم التطبيق أو المشروع
-                  </label>
-                  <input
-                    id="fb-custom-app"
-                    type="text"
-                    placeholder="اكتب اسم التطبيق أو المشروع..."
-                    value={customAppName}
-                    onChange={(e) => setCustomAppName(e.target.value)}
-                    maxLength={140}
-                  />
-                </div>
-              )}
-
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '16px', marginBottom: '20px' }}>
+              <div className="fb-grid-2 fb-field-group">
                 <div>
-                  <label htmlFor="fb-name" style={{ display: 'block', marginBottom: '8px', fontWeight: 'bold' }}>
+                  <label htmlFor="fb-name" className="fb-label">
                     الاسم (اختياري)
                   </label>
                   <input
                     id="fb-name"
                     type="text"
+                    className="fb-input"
                     placeholder="اسمك أو لقبك"
                     value={name}
                     onChange={(e) => setName(e.target.value)}
@@ -293,12 +216,13 @@ export default function FeedbackClient({ projects }: Props) {
                   />
                 </div>
                 <div>
-                  <label htmlFor="fb-contact" style={{ display: 'block', marginBottom: '8px', fontWeight: 'bold' }}>
+                  <label htmlFor="fb-contact" className="fb-label">
                     وسيلة تواصل للرد (اختياري)
                   </label>
                   <input
                     id="fb-contact"
                     type="text"
+                    className="fb-input"
                     placeholder="بريد إلكتروني أو حساب تليجرام"
                     value={contact}
                     onChange={(e) => setContact(e.target.value)}
@@ -307,12 +231,13 @@ export default function FeedbackClient({ projects }: Props) {
                 </div>
               </div>
 
-              <div style={{ marginBottom: '20px' }}>
-                <label htmlFor="fb-message" style={{ display: 'block', marginBottom: '8px', fontWeight: 'bold' }}>
+              <div className="fb-field-group">
+                <label htmlFor="fb-message" className="fb-label">
                   التفاصيل <span style={{ color: 'var(--danger)' }}>*</span>
                 </label>
                 <textarea
                   id="fb-message"
+                  className="fb-textarea"
                   rows={5}
                   required
                   placeholder={
@@ -338,7 +263,7 @@ export default function FeedbackClient({ projects }: Props) {
                     background: 'rgba(220, 53, 69, 0.1)',
                     color: 'var(--danger)',
                     padding: '12px 16px',
-                    borderRadius: '10px',
+                    borderRadius: '14px',
                     marginBottom: '18px',
                     fontSize: '0.95rem',
                     fontWeight: 'bold',
@@ -348,41 +273,37 @@ export default function FeedbackClient({ projects }: Props) {
                 </div>
               )}
 
-              <button
-                type="submit"
-                className="btn"
-                disabled={isSubmitting}
-                style={{ width: '100%', padding: '14px', fontSize: '1.05rem' }}
-              >
-                {isSubmitting ? 'جاري الإرسال...' : 'إرسال الشكوى / الاقتراح'}
+              <button type="submit" className="fb-submit-btn" disabled={isSubmitting}>
+                {isSubmitting ? 'جاري الإرسال...' : 'إرسال الآن ✨'}
               </button>
             </form>
           ) : (
             <div style={{ textAlign: 'center', padding: '24px 10px' }}>
-              <div style={{ fontSize: '3.5rem', marginBottom: '14px' }}>🌿</div>
-              <h2 style={{ color: 'var(--primary)', marginBottom: '10px' }}>
+              <div className="fb-success-icon">🌿</div>
+              <h2 style={{ color: 'var(--primary)', margin: '12px 0 10px', fontWeight: 800 }}>
                 وصلت رسالتك بنجاح!
               </h2>
               <p style={{ color: 'var(--text-muted)', lineHeight: '1.8', marginBottom: '26px' }}>
-                شكراً لمشاركتك! وصلتني الملاحظة وسأراجعها للعمل عليها في التحديثات القادمة.
+                شكراً لمشاركتك! وصلتني الملاحظة مباشرة وسأراجعها للعمل عليها في التحديثات القادمة.
               </p>
               <div style={{ display: 'flex', gap: '12px', justifyContent: 'center', flexWrap: 'wrap' }}>
-                <Link href="/donation" className="btn">
-                  💖 ادعم استمرار المشاريع
+                <Link href="/donation" className="fb-support-btn">
+                  <span>💖</span>
+                  <span>ادعم استمرار المشاريع</span>
                 </Link>
                 <button
                   type="button"
                   onClick={resetForm}
                   className="btn"
-                  style={{ background: 'var(--text-muted)' }}
+                  style={{ background: 'var(--text-muted)', borderRadius: '999px', padding: '13px 24px' }}
                 >
                   إرسال رسالة أخرى
                 </button>
               </div>
             </div>
           )}
-        </div>
-      </section>
+        </section>
+      </div>
     </div>
   );
 }
